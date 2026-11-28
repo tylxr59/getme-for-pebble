@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.1
+
+- Fixed the downloadable 2.1.0 build being unable to reach your getme server: the app now declares the network access it needs under Pebble's new app permissions, and the Pebble app asks you to allow it when you install.
+
 ## 2.1.0
 
 - Added an optional Quick Launch shortcut that opens getme straight into voice input for adding an item.

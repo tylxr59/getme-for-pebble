@@ -1,6 +1,6 @@
 {
   "name": "getme-for-pebble",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "author": "tylxr",
   "description": "Pebble Time 2 client for a self-hosted getme grocery list.",
   "private": true,
@@ -93,6 +93,16 @@
     ],
     "capabilities": [
       "configurable"
+    ],
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "reason": "Syncs your list with the getme server you set in settings."
+      },
+      {
+        "name": "LocalNetwork",
+        "reason": "Reaches your getme server if it's on your home network."
+      }
     ]
   }
 }

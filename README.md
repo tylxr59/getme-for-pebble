@@ -120,6 +120,7 @@ Holding that button on the watchface now opens getme with voice input already st
 
 ## 🩺 Troubleshooting
 
+- **Network permission**: getme needs **Internet** access to reach your server, or **Local network** if the server is on your home network. The Pebble app asks when you install getme; if you declined, allow it on getme's page in the Pebble app.
 - **Set GetMe URL**: Open companion settings and enter the complete getme URL.
 - **Bad server response**: The server returned a successful HTTP response that was not valid JSON. Use the final HTTPS URL with a trailing slash (for example, `https://example.com/getme/`). HTTP or directory redirects can change the API POST into a GET and return the web page instead. Older app versions may keep using a previously saved URL after you change settings; update the app and save the correct URL again.
 - **Phone timeout** or **Message dropped**: Confirm the phone is connected, then reopen the app to retry. The last good list remains available.
