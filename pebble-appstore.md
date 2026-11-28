@@ -20,6 +20,9 @@ Features:
 
 - Syncs with your self-hosted getme grocery list
 - Add items from the watch using dictation
+- Optional Quick Launch shortcut that opens straight into dictation
+- Touch support: swipe to scroll, tap twice to act on a row
+- Wrap-around scrolling and a Larger text option
 - Toggle items checked or unchecked
 - Clear specific visible completed items from getme
 - Keeps showing your last synced list if your phone or server is unavailable

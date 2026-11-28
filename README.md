@@ -100,9 +100,23 @@ Clear checked deletes only the specific checked items visible on the watch.
 
 ## 🎮 Controls
 
-- **UP/DOWN**: Move through list items and actions.
+- **UP/DOWN**: Move through list items and actions. With wrap-around scrolling on (the default), pressing past either end jumps to the other end with a short buzz. Holding the button stops at the end.
 - **SELECT**: Add an item, toggle the selected item, or clear completed items.
 - **BACK**: Close a message, return to the list, or exit the app.
+- **Touch** (when touch navigation is on in your watch settings): Swipe to scroll. Tap a row to highlight it, then tap it again to act on it, so a stray tap can't check an item off.
+
+### Display settings
+
+In getme's companion settings, **Wrap-around scrolling** controls the UP/DOWN wrap and **Larger text** shows list items in a bigger font.
+
+### Quick Launch shortcut
+
+To add an item straight from your watchface:
+
+1. In the Pebble app, open your watch's **Settings → Quick Launch** and assign getme to the long press of a button.
+2. In getme's companion settings, turn on **Quick Launch adds an item** and save.
+
+Holding that button on the watchface now opens getme with voice input already started. Cancel dictation to see the list instead. Opening getme from the app menu is unchanged.
 
 ## 🩺 Troubleshooting
 

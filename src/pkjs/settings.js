@@ -32,6 +32,29 @@ function getConfiguredUrl() {
   return normalizeGetmeUrl(localStorage.getItem('getmeUrl') || '');
 }
 
+// Watch display settings as the bitfield the watch reads from
+// KEY_WATCH_SETTINGS. Keep the flags in sync with src/c/settings.h.
+var WATCH_FLAGS = [
+  { name: 'quickLaunchVoice', flag: 1, fallback: false },
+  { name: 'wrapAround', flag: 2, fallback: true },
+  { name: 'largerFont', flag: 4, fallback: false }
+];
 
-return { url: getConfiguredUrl, value: payloadValue };
+function getWatchFlags() {
+  var claySettings = {};
+  try {
+    claySettings = JSON.parse(localStorage.getItem('clay-settings') || '{}') || {};
+  } catch (e) {}
+  var flags = 0;
+  WATCH_FLAGS.forEach(function (setting) {
+    var value = claySettings[setting.name];
+    var enabled = value === undefined || value === null ? setting.fallback :
+      value === true || value === 1 || value === 'true';
+    if (enabled) flags |= setting.flag;
+  });
+  return flags;
+}
+
+return { url: getConfiguredUrl, watchFlags: getWatchFlags,
+  value: payloadValue };
 };

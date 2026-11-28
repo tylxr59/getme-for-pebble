@@ -91,6 +91,19 @@ test('ready handshake detects a server changed while the watch was closed', func
   app.listeners.ready();
   assert.ok(app.messages.some(function (m) { return m[keys.KEY_CONFIG_CHANGED] === 2; }));
 });
+test('watch settings reach the watch as a bitfield with each ready handshake', function () {
+  var app = bridge({ getmeUrl: url });
+  app.listeners.ready();
+  // Defaults: wrap-around on, Quick Launch voice and larger text off.
+  assert.equal(app.messages[0][keys.KEY_WATCH_SETTINGS], 2);
+  app.listeners.webviewclosed({ response: encodeURIComponent(JSON.stringify({
+    getmeUrl: { value: url }, quickLaunchVoice: { value: true },
+    wrapAround: { value: false }, largerFont: { value: true } })) });
+  assert.equal(app.messages[1][keys.KEY_PHONE_READY], 2);
+  assert.equal(app.messages[1][keys.KEY_WATCH_SETTINGS], 5);
+  app.listeners.ready();
+  assert.equal(app.messages[2][keys.KEY_WATCH_SETTINGS], 5);
+});
 test('dictation strips trailing sentence punctuation before submitting an operation', function () {
   var app = bridge({ getmeUrl: url });
   app.listeners.appmessage({ payload: { KEY_ADD_REQUEST: ' Milk. ', KEY_REQUEST_SEQ: 1,

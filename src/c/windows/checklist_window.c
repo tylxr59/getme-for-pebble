@@ -6,6 +6,7 @@
 #include "checklist_window.h"
 #include "../checklist.h"
 #include "../messaging.h"
+#include "../settings.h"
 #include "dialog_message_window.h"
 
 static Window *s_main_window;
@@ -22,6 +23,9 @@ static GBitmap *s_add_bitmap_white;
 static GTextAttributes *s_text_att;
 
 static DictationSession *s_dictation_session;
+
+// Set when the app was opened with Quick Launch and the setting is on.
+static bool s_start_dictation_on_appear;
 
 // Declare a buffer for the DictationSession
 static char s_last_text[MAX_NAME_LENGTH];
@@ -43,6 +47,61 @@ static void set_status_message(const char *message) {
   if (has_message) {
     text_layer_set_text(s_status_msg_layer, message);
   }
+}
+
+static const char *const CLEAR_COMPLETED_TEXT = "Clear completed";
+
+#ifdef PBL_TOUCH
+// The row highlighted when the current touch began. Touch navigation moves
+// the highlight to a tapped row before reporting the tap, so this is the only
+// way to tell a tap on the highlighted row from a tap elsewhere.
+static int s_touchdown_row = -1;
+#endif
+
+// Returns the font used for checklist item text
+static GFont get_item_font(void) {
+  return fonts_get_system_font(settings_larger_font() ? FONT_KEY_GOTHIC_28_BOLD
+                                                      : FONT_KEY_GOTHIC_24_BOLD);
+}
+
+// How far above true center to place single-line text so its glyphs look
+// vertically centered (the larger font has more padding above the glyphs)
+static int16_t get_item_font_center_offset(void) {
+  return settings_larger_font() ? 5 : 2;
+}
+
+// Draws a plain label cell (e.g. "Clear completed") in the item font
+static void draw_label_cell(GContext *ctx, Layer *cell_layer,
+                            const char *text) {
+  if (!settings_larger_font()) {
+    menu_cell_basic_draw(ctx, cell_layer, text, NULL, NULL);
+    return;
+  }
+
+  GRect bounds = layer_get_bounds(cell_layer);
+  GFont font = get_item_font();
+
+  graphics_context_set_text_color(ctx,
+                                  menu_cell_layer_is_highlighted(cell_layer)
+                                      ? GColorWhite
+                                      : GColorBlack);
+
+  GRect text_bounds =
+      GRect(CHECKLIST_CELL_MARGIN, 0,
+            bounds.size.w - CHECKLIST_CELL_MARGIN * 2, bounds.size.h);
+
+  // center the text vertically (it may wrap onto multiple lines)
+  GSize text_size = graphics_text_layout_get_content_size(
+      text, font, text_bounds, GTextOverflowModeTrailingEllipsis,
+      GTextAlignmentLeft);
+  text_bounds.origin.y =
+      (bounds.size.h - text_size.h) / 2 - get_item_font_center_offset();
+  text_bounds.size.h = text_size.h;
+
+  graphics_draw_text(ctx, text, font, text_bounds,
+                     GTextOverflowModeTrailingEllipsis,
+                     PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft),
+                     s_text_att);
 }
 
 static void draw_add_button(GContext *ctx, Layer *cell_layer) {
@@ -104,6 +163,7 @@ static void draw_checkbox_cell(GContext *ctx, Layer *cell_layer,
 
   GRect bounds = layer_get_bounds(cell_layer);
 
+  GFont font = get_item_font();
   GRect text_bounds;
   GTextAlignment alignment = GTextAlignmentLeft;
 
@@ -121,8 +181,9 @@ static void draw_checkbox_cell(GContext *ctx, Layer *cell_layer,
     }
   }
 
-  // for single-height cells, use a standard draw command
-  if (bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT) {
+  // for single-height cells with the standard font, use a standard draw
+  // command; the larger font needs a custom draw at any height
+  if (bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT && !settings_larger_font()) {
     menu_cell_basic_draw(ctx, cell_layer, item->name, NULL, NULL);
   } else {
 // on round watches, single line cells should always be center aligned with no
@@ -138,9 +199,20 @@ static void draw_checkbox_cell(GContext *ctx, Layer *cell_layer,
                         bounds.size.h);
 #endif
 
-    graphics_draw_text(
-        ctx, item->name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-        text_bounds, GTextOverflowModeTrailingEllipsis, alignment, s_text_att);
+    if (bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT) {
+      // a single line in a fixed-height cell: center it vertically, and match
+      // the alignment menu_cell_basic_draw would have used
+      GSize text_size = graphics_text_layout_get_content_size(
+          item->name, font, text_bounds, GTextOverflowModeTrailingEllipsis,
+          alignment);
+      text_bounds.origin.y =
+          (bounds.size.h - text_size.h) / 2 - get_item_font_center_offset();
+      alignment = PBL_IF_ROUND_ELSE(GTextAlignmentCenter, alignment);
+    }
+
+    graphics_draw_text(ctx, item->name, font, text_bounds,
+                       GTextOverflowModeTrailingEllipsis, alignment,
+                       s_text_att);
   }
 
   if (menu_cell_layer_is_highlighted(cell_layer)) {
@@ -192,8 +264,7 @@ static void draw_checkbox_cell(GContext *ctx, Layer *cell_layer,
     // for single-height cells, draw a true strikethrough
     if (bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT) {
       GSize text_size = graphics_text_layout_get_content_size(
-          item->name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), bounds,
-          GTextOverflowModeTrailingEllipsis,
+          item->name, font, bounds, GTextOverflowModeTrailingEllipsis,
           PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft));
 
 // draw centered for round, left-aligned for rect
@@ -232,50 +303,65 @@ static void draw_row_callback(GContext *ctx, Layer *cell_layer,
     draw_add_button(ctx, cell_layer);
   } else if (cell_index->row == checklist_get_num_items() + 1) {
     // draw the clear action
-    menu_cell_basic_draw(ctx, cell_layer, "Clear completed", NULL, NULL);
+    draw_label_cell(ctx, cell_layer, CLEAR_COMPLETED_TEXT);
   } else {
     // draw the checkbox
     draw_checkbox_cell(ctx, cell_layer, cell_index);
   }
 }
 
+// Measures text in the item font and clamps to the cell height limits
+static int16_t get_text_cell_height(const char *text, int width) {
+  GSize size = graphics_text_layout_get_content_size_with_attributes(
+      text, get_item_font(), GRect(0, 0, width, 500),
+      GTextOverflowModeTrailingEllipsis,
+      PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft), NULL);
+
+  if (size.h > CHECKLIST_CELL_MAX_HEIGHT) {
+    return CHECKLIST_CELL_MAX_HEIGHT;
+  } else if (size.h < CHECKLIST_CELL_MIN_HEIGHT) {
+    return CHECKLIST_CELL_MIN_HEIGHT;
+  } else {
+    return size.h + CHECKLIST_CELL_MARGIN * 2;
+  }
+}
+
 static int16_t get_cell_height_callback(struct MenuLayer *menu_layer,
                                         MenuIndex *cell_index,
                                         void *callback_context) {
-  if (cell_index->row == 0 ||
-      cell_index->row == checklist_get_num_items() + 1) {
-    return CHECKLIST_CELL_MIN_HEIGHT;
-  } else {
-    int id = cell_index->row - 1;
+  int screen_width =
+      layer_get_bounds(window_get_root_layer(s_main_window)).size.w;
 
-    ChecklistItem *item = checklist_get_item_by_id(id);
+  if (cell_index->row == 0) {
+    return CHECKLIST_CELL_MIN_HEIGHT;
+  } else if (cell_index->row == checklist_get_num_items() + 1) {
+    // with the standard font, the clear row always fits a single line; the
+    // larger font may need to wrap
+    if (!settings_larger_font()) {
+      return CHECKLIST_CELL_MIN_HEIGHT;
+    }
+    return get_text_cell_height(CLEAR_COMPLETED_TEXT,
+                                screen_width - CHECKLIST_CELL_MARGIN * 2);
+  } else {
+    ChecklistItem *item = checklist_get_item_by_id(cell_index->row - 1);
     if (item == NULL) {
       return CHECKLIST_CELL_MIN_HEIGHT;
     }
 
-    int screen_width =
-        layer_get_bounds(window_get_root_layer(s_main_window)).size.w;
     int width = PBL_IF_ROUND_ELSE(screen_width - CHECKLIST_WINDOW_BOX_SIZE * 4,
                                   screen_width - CHECKLIST_CELL_MARGIN * 2 -
                                       CHECKLIST_WINDOW_BOX_SIZE * 2);
-
-    GSize size = graphics_text_layout_get_content_size_with_attributes(
-        item->name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-        GRect(0, 0, width, 500), GTextOverflowModeTrailingEllipsis,
-        PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft), NULL);
-
-    if (size.h > CHECKLIST_CELL_MAX_HEIGHT) {
-      return CHECKLIST_CELL_MAX_HEIGHT;
-    } else if (size.h < CHECKLIST_CELL_MIN_HEIGHT) {
-      return CHECKLIST_CELL_MIN_HEIGHT;
-    } else {
-      return size.h + CHECKLIST_CELL_MARGIN * 2;
-    }
+    return get_text_cell_height(item->name, width);
   }
 }
 
 static void select_callback(struct MenuLayer *menu_layer, MenuIndex *cell_index,
                             void *callback_context) {
+  // the select button is handled manually, so guard against a stale index
+  if (cell_index->row >= get_num_rows_callback(menu_layer, 0, NULL)) {
+    return;
+  }
+
   if (cell_index->row == 0) {
     // the first row is always the "add" button
     if (s_dictation_session != NULL) {
@@ -297,6 +383,78 @@ static void select_callback(struct MenuLayer *menu_layer, MenuIndex *cell_index,
     messaging_send_toggle_request(checklist_get_server_id(id),
                                   !item->is_checked);
   }
+}
+
+static void select_click_handler(ClickRecognizerRef recognizer, void *context) {
+  MenuIndex index = menu_layer_get_selected_index(s_menu_layer);
+  select_callback(s_menu_layer, &index, NULL);
+}
+
+#ifdef PBL_TOUCH
+static void touch_handler(const TouchEvent *event, void *context) {
+  if (event->type == TouchEvent_Touchdown && s_menu_layer != NULL) {
+    s_touchdown_row = menu_layer_get_selected_index(s_menu_layer).row;
+  }
+}
+#endif
+
+// Only touch navigation reaches the MenuLayer's select callback (the select
+// button goes through select_click_handler), so taps are filtered here:
+// tapping a row that isn't highlighted just highlights it, and a second tap
+// acts on it, so stray taps can't check items off.
+static void menu_select_callback(struct MenuLayer *menu_layer,
+                                 MenuIndex *cell_index,
+                                 void *callback_context) {
+#ifdef PBL_TOUCH
+  int touchdown_row = s_touchdown_row;
+  s_touchdown_row = -1;
+  if (touchdown_row >= 0 && cell_index->row != touchdown_row) {
+    return;
+  }
+#endif
+  select_callback(menu_layer, cell_index, callback_context);
+}
+
+// A short, subtle pulse to signal that the selection wrapped around
+static void vibe_wrap_pulse(void) {
+  static const uint32_t segments[] = {40};
+  vibes_enqueue_custom_pattern((VibePattern){
+      .durations = segments,
+      .num_segments = ARRAY_LENGTH(segments),
+  });
+}
+
+static void up_down_click_handler(ClickRecognizerRef recognizer,
+                                  void *context) {
+  bool up = (click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP);
+  uint16_t num_rows = get_num_rows_callback(s_menu_layer, 0, NULL);
+  MenuIndex index = menu_layer_get_selected_index(s_menu_layer);
+
+  // wrap only on a fresh press, so holding a button stops at the end
+  if (settings_wrap_around() && num_rows > 1 &&
+      !click_recognizer_is_repeating(recognizer)) {
+    if (up && index.row == 0) {
+      menu_layer_set_selected_index(s_menu_layer, MenuIndex(0, num_rows - 1),
+                                    MenuRowAlignBottom, true);
+      vibe_wrap_pulse();
+      return;
+    } else if (!up && index.row >= num_rows - 1) {
+      menu_layer_set_selected_index(s_menu_layer, MenuIndex(0, 0),
+                                    MenuRowAlignTop, true);
+      vibe_wrap_pulse();
+      return;
+    }
+  }
+
+  menu_layer_set_selected_next(s_menu_layer, up, MenuRowAlignCenter, true);
+}
+
+static void click_config_provider(void *context) {
+  window_single_repeating_click_subscribe(BUTTON_ID_UP, 100,
+                                          up_down_click_handler);
+  window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 100,
+                                          up_down_click_handler);
+  window_single_click_subscribe(BUTTON_ID_SELECT, select_click_handler);
 }
 
 static void window_load(Window *window) {
@@ -325,7 +483,7 @@ static void window_load(Window *window) {
   s_add_bitmap_white = gbitmap_create_with_resource(RESOURCE_ID_ADD_WHITE);
 
   s_menu_layer = menu_layer_create(bounds);
-  menu_layer_set_click_config_onto_window(s_menu_layer, window);
+  window_set_click_config_provider(window, click_config_provider);
   menu_layer_set_center_focused(s_menu_layer, PBL_IF_ROUND_ELSE(true, false));
   menu_layer_set_callbacks(
       s_menu_layer, NULL,
@@ -335,8 +493,11 @@ static void window_load(Window *window) {
           .draw_row = (MenuLayerDrawRowCallback)draw_row_callback,
           .get_cell_height =
               (MenuLayerGetCellHeightCallback)get_cell_height_callback,
-          .select_click = (MenuLayerSelectCallback)select_callback,
+          .select_click = (MenuLayerSelectCallback)menu_select_callback,
       });
+#ifdef PBL_TOUCH
+  touch_service_subscribe(touch_handler, NULL);
+#endif
 
   window_set_background_color(window, BG_COLOR);
   menu_layer_set_normal_colors(s_menu_layer, BG_COLOR, GColorBlack);
@@ -364,6 +525,9 @@ static void window_load(Window *window) {
   // Create dictation session
   s_dictation_session = dictation_session_create(
       sizeof(s_last_text), dictation_session_callback, NULL);
+  s_start_dictation_on_appear = s_dictation_session != NULL &&
+                                launch_reason() == APP_LAUNCH_QUICK_LAUNCH &&
+                                settings_quick_launch_voice();
 
   s_empty_msg_layer = text_layer_create(PBL_IF_ROUND_ELSE(
       GRect(0, bounds.size.h / 2 + 40, bounds.size.w, bounds.size.h),
@@ -378,7 +542,18 @@ static void window_load(Window *window) {
 
 }
 
+static void window_appear(Window *window) {
+  // Only on first appearance; dictation closing re-triggers appear.
+  if (s_start_dictation_on_appear) {
+    s_start_dictation_on_appear = false;
+    dictation_session_start(s_dictation_session);
+  }
+}
+
 static void window_unload(Window *window) {
+#ifdef PBL_TOUCH
+  touch_service_unsubscribe();
+#endif
   checklist_deinit();
 
   graphics_text_attributes_destroy(s_text_att);
@@ -403,6 +578,7 @@ void checklist_window_push(void) {
     s_main_window = window_create();
     window_set_window_handlers(s_main_window, (WindowHandlers){
                                                   .load = window_load,
+                                                  .appear = window_appear,
                                                   .unload = window_unload,
                                               });
   }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0
+
+- Added an optional Quick Launch shortcut that opens getme straight into voice input for adding an item.
+- Added touch support: swipe to scroll, tap a row to highlight it, and tap again to act on it.
+- Added wrap-around scrolling, on by default, so UP from the top jumps to the bottom of the list and DOWN from the bottom returns to the top.
+- Added a Larger text setting for easier reading.
+
 ## 2.0.0
 
 - Required the upgraded getme server with the versioned sync API. Deploy the server first, uploading `index.php`, `server/`, and `web/` together; existing list data is preserved.

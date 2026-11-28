@@ -1,6 +1,7 @@
 #include "messaging.h"
 #include "checklist.h"
 #include "util.h"
+#include "settings.h"
 #include "sync_state.h"
 #include "watch_protocol.h"
 #include <message_keys.auto.h>
@@ -457,6 +458,8 @@ void inbox_received_callback(DictionaryIterator *iterator, void *context) {
     Tuple *ready = dict_find(iterator, MESSAGE_KEY_KEY_PHONE_READY);
     if (!ready) ready = dict_find(iterator, MESSAGE_KEY_KEY_CONFIG_CHANGED);
     if (ready->value->int32 != 2) { fail_all_requests("Update the phone bridge"); return; }
+    Tuple *watch_settings = dict_find(iterator, MESSAGE_KEY_KEY_WATCH_SETTINGS);
+    if (watch_settings && settings_apply(watch_settings->value->int32)) notify_message_processed();
     if (dict_find(iterator, MESSAGE_KEY_KEY_CONFIG_CHANGED)) {
       bool had_pending = s_state.num_toggles > 0 || (s_state.command != COMMAND_NONE && s_state.command != COMMAND_FETCH);
       s_state.num_toggles = 0;

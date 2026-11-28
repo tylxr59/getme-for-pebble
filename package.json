@@ -1,6 +1,6 @@
 {
   "name": "getme-for-pebble",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "tylxr",
   "description": "Pebble Time 2 client for a self-hosted getme grocery list.",
   "private": true,
@@ -80,7 +80,8 @@
       "KEY_TOTAL_ITEMS": 27,
       "KEY_ACK_SEQ": 28,
       "KEY_REVISION": 29,
-      "KEY_TARGET_IDS": 30
+      "KEY_TARGET_IDS": 30,
+      "KEY_WATCH_SETTINGS": 31
     },
     "watchapp": {
       "onlyShownOnCommunication": false,

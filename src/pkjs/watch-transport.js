@@ -49,13 +49,19 @@ function sendMessage(dict, callback) {
   });
 }
 
-function notifyWatch(key, attemptsRemaining) {
+// `extra` carries watch-side settings along with the ready notification.
+function notifyWatch(key, attemptsRemaining, extra) {
   var dict = {};
   dict[key] = 2;
+  if (extra) {
+    for (var name in extra) {
+      if (Object.prototype.hasOwnProperty.call(extra, name)) dict[name] = extra[name];
+    }
+  }
   sendMessage(dict, function (err) {
     if (err && attemptsRemaining > 1) {
       setTimeout(function () {
-        notifyWatch(key, attemptsRemaining - 1);
+        notifyWatch(key, attemptsRemaining - 1, extra);
       }, 500);
     }
   });

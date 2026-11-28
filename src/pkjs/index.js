@@ -6,11 +6,16 @@ var watch = require('./watch-transport')(Pebble, keys);
 var sync = require('./sync')(localStorage, settings.url,
   require('./http-client')(XMLHttpRequest), watch);
 
+function watchSettings() {
+  var dict = {};
+  dict[keys.KEY_WATCH_SETTINGS] = settings.watchFlags();
+  return dict;
+}
 Pebble.addEventListener('ready', function () {
   var url = settings.url();
   var previous = localStorage.getItem('last-server');
   localStorage.setItem('last-server', url);
-  watch.notify(previous !== null && previous !== url ? keys.KEY_CONFIG_CHANGED : keys.KEY_PHONE_READY, 3);
+  watch.notify(previous !== null && previous !== url ? keys.KEY_CONFIG_CHANGED : keys.KEY_PHONE_READY, 3, watchSettings());
 });
 Pebble.addEventListener('showConfiguration', function () {
   Pebble.openURL(clay.generateUrl());
@@ -20,7 +25,7 @@ Pebble.addEventListener('webviewclosed', function (event) {
   var previous = settings.url();
   clay.getSettings(event.response, false);
   localStorage.setItem('last-server', settings.url());
-  watch.notify(previous !== settings.url() ? keys.KEY_CONFIG_CHANGED : keys.KEY_PHONE_READY, 2);
+  watch.notify(previous !== settings.url() ? keys.KEY_CONFIG_CHANGED : keys.KEY_PHONE_READY, 2, watchSettings());
 });
 Pebble.addEventListener('appmessage', function (event) {
   var payload = event.payload || {};
