@@ -1,5 +1,8 @@
-module.exports = function (XHR) {
-  return function (url, body, callback) {
+// Sends sync envelopes to the getme 3 API. Envelopes keep the shape the
+// phone persists ({action: 'read'} or {action: 'apply', revision,
+// operations}) so edits saved before an upgrade still go out unchanged.
+module.exports = function (XHR, getToken) {
+  return function (baseUrl, body, callback) {
     var req = new XHR();
     var finished = false;
     function finish(error, data) {
@@ -8,32 +11,48 @@ module.exports = function (XHR) {
       clearTimeout(timer);
       callback(error, data);
     }
-    function temporary(message) {
+    function failure(message, retryable, code) {
       var error = new Error(message);
-      error.retryable = true;
+      error.retryable = retryable;
+      error.code = code;
       return error;
     }
     var timer = setTimeout(function () {
-      finish(temporary('Network timeout; still pending'));
+      finish(failure('Network timeout; still pending', true));
       try { req.abort(); } catch (e) {}
     }, 15000);
-    req.open('POST', url, true);
-    req.setRequestHeader('Content-Type', 'application/json');
+
+    var read = body.action === 'read';
+    req.open(read ? 'GET' : 'POST', baseUrl + (read ? 'api/list' : 'api/list/operations'), true);
+    var token = getToken ? getToken() : '';
+    if (token) req.setRequestHeader('Authorization', 'Bearer ' + token);
+    if (!read) req.setRequestHeader('Content-Type', 'application/json');
+
     req.onload = function () {
       var data;
-      try { data = JSON.parse(req.responseText); }
-      catch (e) { return finish(temporary('Bad server response')); }
-      if (req.status < 200 || req.status >= 300 || !data.success) {
-        var error = new Error(data.error || ('HTTP ' + req.status));
-        error.retryable = req.status >= 500 || req.status === 0 || req.status === 429;
-        error.code = data.code;
-        return finish(error);
+      try { data = JSON.parse(req.responseText); } catch (e) {}
+      var apiError = data && data.error && typeof data.error === 'object' ? data.error : null;
+      if (req.status < 200 || req.status >= 300) {
+        // Credential and server-version problems keep pending edits: they
+        // go through once the token or server is fixed.
+        if (req.status === 401) {
+          return finish(failure(token ? 'Check API token' : 'Set API token', true, 'unauthorized'));
+        }
+        if (!apiError) {
+          return finish(failure(req.status === 404 || req.status === 405 ?
+            'Needs getme 3 server' : 'HTTP ' + req.status, true));
+        }
+        return finish(failure(apiError.message || 'HTTP ' + req.status,
+          req.status >= 500 || req.status === 429, apiError.code));
       }
-      if (data.version !== 1) return finish(new Error('Update the getme server'));
+      // An HTTP-to-HTTPS or directory redirect can hand back the web page.
+      if (!data || typeof data.revision !== 'number' || !data.items || typeof data.items.length !== 'number') {
+        return finish(failure('Bad server response', true));
+      }
       finish(null, data);
     };
-    req.onerror = function () { finish(temporary('Network error; still pending')); };
-    try { req.send(JSON.stringify(body)); }
-    catch (e) { finish(temporary('Network error; still pending')); }
+    req.onerror = function () { finish(failure('Network error; still pending', true)); };
+    try { req.send(read ? null : JSON.stringify({ revision: body.revision, operations: body.operations })); }
+    catch (e) { finish(failure('Network error; still pending', true)); }
   };
 };

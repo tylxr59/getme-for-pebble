@@ -30,6 +30,6 @@ Features:
 - Reports conflicting edits instead of silently overwriting another device
 - Shows the total count when a list exceeds the 52-item watch view
 - Protects the last good list from incomplete or stale syncs
-- Configure your getme URL from the Pebble/Rebble companion app
+- Configure your getme address and API token from the Pebble companion app
 
-Version 2.0 requires the upgraded getme server with the versioned sync API. Upgrade your server first by uploading index.php, server/, and web/ together; your existing list data is preserved. Requires Pebble Time 2, a paired phone, and a configured server URL. The watch displays the first 52 items; additional items remain on the server. getme is intentionally unauthenticated, so use HTTPS and treat the configured URL as private. Check it out at https://github.com/tylxr59/getme
+Version 3 requires a getme 3 server, the Docker version of getme. If your getme requires sign-in, create an API token in getme's settings and enter it with your server address. To keep using a getme 2 server, stay on version 2.1.1. Requires Pebble Time 2, a paired phone, and a configured server address. The watch displays the first 52 items; additional items remain on the server. Check it out at https://github.com/tylxr59/getme

@@ -4,7 +4,7 @@ var clay = new Clay(require('./config'), null, { autoHandleEvents: false });
 var settings = require('./settings')(localStorage, keys);
 var watch = require('./watch-transport')(Pebble, keys);
 var sync = require('./sync')(localStorage, settings.url,
-  require('./http-client')(XMLHttpRequest), watch);
+  require('./http-client')(XMLHttpRequest, settings.token), watch);
 
 function watchSettings() {
   var dict = {};
