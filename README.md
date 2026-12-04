@@ -36,6 +36,9 @@ This is a new Pebble app based on a fork of [Checklist](https://github.com/freak
 > [!TIP]
 > Don't have a getme server yet? [Set one up](https://github.com/tylxr59/getme#-quick-start) first. It's one small Docker container.
 
+> [!NOTE]
+> getme for Pebble 3 works with getme 3 servers. Still running the PHP version of getme? Use [getme for Pebble 2.1.1](https://github.com/tylxr59/getme-for-pebble/releases/tag/v2.1.1).
+
 ## 🎯 Features
 
 | Feature                        | What it does                                                        |
@@ -60,7 +63,7 @@ The watch keeps a cached list and a persistent outbox of pending edits. getme re
 ## 📋 Requirements
 
 - Pebble Time 2 / `emery`
-- A self-hosted [getme 3](https://github.com/tylxr59/getme) server, reachable from the paired phone
+- A self-hosted [getme 3](https://github.com/tylxr59/getme) server, reachable from the paired phone ([2.1.1](https://github.com/tylxr59/getme-for-pebble/releases/tag/v2.1.1) supports getme 2)
 - Pebble SDK / Pebble Tool, only when building locally
 
 ## 🚀 Quick start
