@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0
+
+- Required getme 3, the Docker version of the server. To keep using a getme 2 server, stay on getme for Pebble 2.1.1.
+- Added an API token setting for getme servers that require sign-in. Create a token in getme under Settings → API tokens, and items you add from the watch show they came from your Pebble.
+- Kept edits waiting to sync when the token is missing or wrong, or the server hasn't been upgraded yet, so they go through once that's fixed.
+- Accepted getme addresses without a trailing slash, including bare domains like `https://list.example.com`.
+
 ## 2.1.1
 
 - Fixed the downloadable 2.1.0 build being unable to reach your getme server: the app now declares the network access it needs under Pebble's new app permissions, and the Pebble app asks you to allow it when you install.

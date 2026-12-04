@@ -27,15 +27,18 @@ function bridge(saved, respond) {
       sendAppMessage: function (message, success) { messages.push(message); success(); }
     },
     XMLHttpRequest: function () {
-      this.open = function (method, url) { this.url = url; };
-      this.setRequestHeader = function () {};
+      this.headers = {};
+      this.open = function (method, url) { this.method = method; this.url = url; };
+      this.setRequestHeader = function (name, value) { this.headers[name] = value; };
       this.send = function (body) {
-        requests.push({ url: this.url, body: JSON.parse(body) });
-        if (respond) return respond(this, JSON.parse(body));
-        // An HTTP redirect changes a POST to GET, returning the web page.
+        var request = { method: this.method, url: this.url, headers: this.headers,
+          body: body ? JSON.parse(body) : null };
+        requests.push(request);
+        if (respond) return respond(this, request);
+        // An HTTP-to-HTTPS redirect returns the web page instead of JSON.
         this.status = 200;
         this.responseText = /^https:\/\//.test(this.url) ?
-          '{"success":true,"version":1,"revision":1,"items":[]}' : '<!DOCTYPE html><html></html>';
+          '{"name":"Groceries","revision":1,"items":[]}' : '<!DOCTYPE html><html></html>';
         this.onload();
       };
     }
@@ -51,7 +54,7 @@ function bridge(saved, respond) {
     if (name === '@rebble/clay') return clayModule.exports;
     if (name === 'message_keys') return keys;
     if (name === './config') return require('../src/pkjs/config');
-    if (name === './http-client') return function () { return require('../src/pkjs/http-client')(context.XMLHttpRequest); };
+    if (name === './http-client') return function (XHR, token) { return require('../src/pkjs/http-client')(context.XMLHttpRequest, token); };
     if (name.indexOf('./') === 0) return require('../src/pkjs/' + name.slice(2));
     throw new Error('Unexpected module: ' + name);
   };
@@ -71,14 +74,70 @@ test('HTML redirects preserve pending actions as a retryable failure', function 
   fetchList(app, 1);
   assert.ok(app.messages.some(function (m) { return m[keys.KEY_RETRYABLE] === 1; }));
 });
-test('Clay saves HTTPS settings and the versioned read syncs successfully', function () {
+test('Clay saves the URL and token, and a read syncs from the getme 3 API', function () {
   var app = bridge({ getmeUrl: 'http://old/getme/' });
-  app.listeners.webviewclosed({ response: encodeURIComponent(JSON.stringify({ getmeUrl: { value: url } })) });
+  app.listeners.webviewclosed({ response: encodeURIComponent(JSON.stringify({
+    getmeUrl: { value: url }, getmeToken: { value: ' Bearer getme_abc ' } })) });
   fetchList(app, 1);
-  assert.equal(app.requests[0].url, url);
-  assert.equal(app.requests[0].body.action, 'read');
-  assert.equal(app.requests[0].body.version, 1);
+  assert.equal(app.requests[0].method, 'GET');
+  assert.equal(app.requests[0].url, url + 'api/list');
+  assert.equal(app.requests[0].headers.Authorization, 'Bearer getme_abc');
+  assert.equal(app.requests[0].body, null);
   assert.ok(app.messages.some(function (m) { return m[keys.KEY_SYNC_DONE] === 1; }));
+});
+test('an open list sends no Authorization header', function () {
+  var app = bridge({ getmeUrl: url });
+  fetchList(app, 1);
+  assert.equal(app.requests[0].headers.Authorization, undefined);
+});
+test('a rejected token keeps the pending edit for retry', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr) {
+    xhr.status = 401;
+    xhr.responseText = '{"error":{"code":"unauthorized","message":"Invalid API token"}}';
+    xhr.onload();
+  });
+  app.listeners.appmessage({ payload: { KEY_ADD_REQUEST: 'Milk', KEY_REQUEST_SEQ: 1,
+    KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 0 } });
+  assert.ok(app.messages.some(function (m) {
+    return m[keys.KEY_SYNC_ERROR] === 'Set API token' && m[keys.KEY_RETRYABLE] === 1;
+  }));
+  assert.ok(app.storage['sync:' + url].indexOf('Milk') !== -1);
+});
+test('a getme 2 server is reported as needing an upgrade', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr) {
+    xhr.status = 404;
+    xhr.responseText = '<!DOCTYPE html><title>Not Found</title>';
+    xhr.onload();
+  });
+  fetchList(app, 1);
+  assert.ok(app.messages.some(function (m) { return m[keys.KEY_SYNC_ERROR] === 'Needs getme 3 server'; }));
+});
+test('server validation errors show their message and are definitive', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr, request) {
+    xhr.status = request.method === 'GET' ? 200 : 422;
+    xhr.responseText = request.method === 'GET' ? '{"revision":3,"items":[]}' :
+      '{"error":{"code":"validation","message":"Item name must fit in 160 bytes"}}';
+    xhr.onload();
+  });
+  app.listeners.appmessage({ payload: { KEY_ADD_REQUEST: 'x', KEY_REQUEST_SEQ: 1,
+    KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 0 } });
+  assert.ok(app.messages.some(function (m) {
+    return m[keys.KEY_SYNC_ERROR] === 'Item name must fit in 160 bytes' && m[keys.KEY_RETRYABLE] !== 1;
+  }));
+  // Reconciles with a fresh read rather than replaying the rejected add.
+  assert.deepEqual(app.requests.map(function (r) { return r.method; }), ['POST', 'GET']);
+});
+test('an edit saved by an older version is sent to the operations endpoint unchanged', function () {
+  var saved = {};
+  saved.getmeUrl = url;
+  saved['sync:' + url] = JSON.stringify({ chain: null, pending: { 7: { version: 1, action: 'apply', revision: 4,
+    operations: [{ id: 'pebble-x:7', type: 'add', name: 'Eggs' }] } } });
+  var app = bridge(saved);
+  app.listeners.appmessage({ payload: { KEY_ADD_REQUEST: 'Eggs', KEY_REQUEST_SEQ: 7,
+    KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 4 } });
+  assert.equal(app.requests[0].method, 'POST');
+  assert.equal(app.requests[0].url, url + 'api/list/operations');
+  assert.deepEqual(app.requests[0].body, { revision: 4, operations: [{ id: 'pebble-x:7', type: 'add', name: 'Eggs' }] });
 });
 test('incompatible watch protocol is rejected before network activity', function () {
   var app = bridge({ getmeUrl: url });

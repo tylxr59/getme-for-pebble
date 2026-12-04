@@ -9,14 +9,30 @@ function payloadValue(payload, name) {
   return undefined;
 }
 
+// Returns the getme base URL with a trailing slash, which API paths are
+// appended to. A pasted page URL like .../index.php resolves to its folder.
 function normalizeGetmeUrl(url) {
-  url = String(url || '').replace(/^\s+|\s+$/g, '');
-  if (!/^https?:\/\//i.test(url)) return '';
-  if (url.indexOf('?') === -1 && url.indexOf('#') === -1 &&
-      !/\/$/.test(url) && !/\/[^\/]+\.[^\/]+$/.test(url)) {
-    url += '/';
+  url = String(url || '').replace(/^\s+|\s+$/g, '').replace(/[?#].*$/, '');
+  var match = /^(https?:\/\/[^\/]+)(\/.*)?$/i.exec(url);
+  if (!match) return '';
+  var path = match[2] || '/';
+  path = path.replace(/\/[^\/]+\.(php|html?)$/i, '/');
+  if (!/\/$/.test(path)) path += '/';
+  return match[1] + path;
+}
+
+function claySettings() {
+  try {
+    return JSON.parse(localStorage.getItem('clay-settings') || '{}') || {};
+  } catch (e) {
+    return {};
   }
-  return url;
+}
+
+// The API token from settings. A pasted "Bearer " prefix is tolerated.
+function getToken() {
+  return String(claySettings().getmeToken || '').replace(/^\s+|\s+$/g, '')
+    .replace(/^Bearer\s+/i, '');
 }
 
 function getConfiguredUrl() {
@@ -55,6 +71,6 @@ function getWatchFlags() {
   return flags;
 }
 
-return { url: getConfiguredUrl, watchFlags: getWatchFlags,
+return { url: getConfiguredUrl, token: getToken, watchFlags: getWatchFlags,
   value: payloadValue };
 };

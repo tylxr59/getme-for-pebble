@@ -85,6 +85,13 @@ test('Clay settings override legacy URL and normalize directory URL', function (
   assert.equal(settings.url(), 'https://example/getme/');
   saved.setItem('clay-settings', JSON.stringify({ getmeUrl: '' }));
   assert.equal(settings.url(), '');
+  [['https://list.example.com', 'https://list.example.com/'],
+    ['https://example.com/getme/index.php', 'https://example.com/getme/'],
+    [' http://192.168.1.5:8080/?x=1#top ', 'http://192.168.1.5:8080/'],
+    ['list.example.com', '']].forEach(function (c) {
+    saved.setItem('clay-settings', JSON.stringify({ getmeUrl: c[0] }));
+    assert.equal(settings.url(), c[1], c[0]);
+  });
   assert.equal(settings.value({ '4': 123 }, 'KEY_REQUEST_SEQ'), 123);
 });
 test('changing endpoints never forwards queued old-server edits to the new server', function () {

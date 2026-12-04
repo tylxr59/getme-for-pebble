@@ -34,7 +34,7 @@ getme for Pebble is a Pebble Time 2 app for [getme](https://github.com/tylxr59/g
 This is a new Pebble app based on a fork of [Checklist](https://github.com/freakified/PebbleChecklist). It keeps the fast, button-first checklist experience from Checklist, but changes the storage model so your self-hosted getme server is the source of truth.
 
 > [!TIP]
-> Don't have a getme server yet? [Set one up](https://github.com/tylxr59/getme#-quick-start) first. It's one PHP app and a SQLite file.
+> Don't have a getme server yet? [Set one up](https://github.com/tylxr59/getme#-quick-start) first. It's one small Docker container.
 
 ## 🎯 Features
 
@@ -46,7 +46,7 @@ This is a new Pebble app based on a fork of [Checklist](https://github.com/freak
 | ✅ **Instant check-off**       | Items toggle immediately and save to getme in the background.       |
 | 🧹 **Clear checked**           | Remove checked items from getme in one step.                        |
 | 🛡️ **Safe syncing**            | Incomplete or stale syncs never replace the last good list.         |
-| ⚙️ **Simple setup**            | A Clay settings page for your getme server URL.                     |
+| ⚙️ **Simple setup**            | Enter your getme address and, if it requires sign-in, an API token. |
 | 🤝 **Coexists with Checklist** | Its own UUID, so both apps can be installed.                        |
 
 ## 🔍 How it works
@@ -60,36 +60,36 @@ The watch keeps a cached list and a persistent outbox of pending edits. getme re
 ## 📋 Requirements
 
 - Pebble Time 2 / `emery`
-- An upgraded self-hosted [getme](https://github.com/tylxr59/getme) server with the versioned sync API, reachable from the paired phone
+- A self-hosted [getme 3](https://github.com/tylxr59/getme) server, reachable from the paired phone
 - Pebble SDK / Pebble Tool, only when building locally
 
 ## 🚀 Quick start
 
 Install getme for Pebble from the [Pebble Appstore](https://apps.repebble.com/6f7de6d295fa464aa9bc7ab8), or download a tagged PBW from [GitHub Releases](https://github.com/tylxr59/getme-for-pebble/releases).
 
-1. Upgrade your getme server first: upload `index.php`, `server/`, and `web/` together, preserving the existing database. Then install getme for Pebble from the Pebble Appstore, or build it locally.
-2. Open the app settings in the Pebble/Rebble companion app.
-3. Set the full URL to your getme install.
-
-Example:
+1. Set up a [getme 3](https://github.com/tylxr59/getme#-quick-start) server, and check that it loads in your phone's browser.
+2. If your getme requires sign-in, create a token in getme under **Settings → API tokens**. The getme setup wizard can make one for you too.
+3. Open getme for Pebble's settings in the Pebble companion app.
+4. Enter your getme address and the token, then save.
 
 ```text
-https://example.com/getme/
+getme URL:  https://list.example.com/
+API token:  getme_…
 ```
 
-The URL should point to the same page or directory you use in a browser.
+Use the same address you open getme at in a browser, including any subpath like `https://example.com/getme/`. Leave the token blank if your list is open to anyone with the link.
 
-getme is intentionally unauthenticated: anyone who can reach this URL can read
-and change the list. Use HTTPS, avoid sharing the URL, and follow getme's
-database-protection guidance when exposing it outside a trusted network.
+The token acts as your getme account. In getme, items you add from the watch are credited to you and the token, like "alice via getme for Pebble". If you lose your phone, revoke the token in getme's settings.
 
-### Upgrading to 2.0.0
+### Upgrading to 3.0.0
 
-Requires the matching getme server migration. Deploy the server first: upload
-`index.php`, `server/`, and `web/` together, keeping the existing SQLite database.
-Older watch releases continue to work through the server's compatibility API.
+getme for Pebble 3 works only with getme 3 servers. Upgrade the server first: see [Upgrading from getme 2](https://github.com/tylxr59/getme#-upgrading-from-getme-2). Your list carries over. Then update the app and add a token in settings if you turned on sign-in.
 
-The watch now persists pending actions and retries the same operation after a
+Edits waiting to sync when you upgrade are kept and sent to the new server. If you're staying on a getme 2 server, keep getme for Pebble [2.1.1](https://github.com/tylxr59/getme-for-pebble/releases/tag/v2.1.1).
+
+### Syncing
+
+The watch persists pending actions and retries the same operation after a
 connection failure or app restart. A completed snapshot confirms a server save;
 Bluetooth delivery alone does not. Refresh or reopen to retry a pending action.
 A conflicting edit is reported and the list reconciles with the server; it is
@@ -121,13 +121,15 @@ Holding that button on the watchface now opens getme with voice input already st
 ## 🩺 Troubleshooting
 
 - **Network permission**: getme needs **Internet** access to reach your server, or **Local network** if the server is on your home network. The Pebble app asks when you install getme; if you declined, allow it on getme's page in the Pebble app.
-- **Set GetMe URL**: Open companion settings and enter the complete getme URL.
-- **Bad server response**: The server returned a successful HTTP response that was not valid JSON. Use the final HTTPS URL with a trailing slash (for example, `https://example.com/getme/`). HTTP or directory redirects can change the API POST into a GET and return the web page instead. Older app versions may keep using a previously saved URL after you change settings; update the app and save the correct URL again.
+- **Set GetMe URL**: Open companion settings and enter your getme address.
+- **Set API token** or **Check API token**: Your getme requires sign-in. Create a token in getme under **Settings → API tokens** and paste it into the app's settings. If the token was revoked or its account removed, create a new one. Pending edits are kept until it works.
+- **Needs getme 3 server**: The address answered, but not with the getme 3 API. Upgrade the server to [getme 3](https://github.com/tylxr59/getme), or check the address points at getme. Pending edits are kept.
+- **Bad server response**: The server answered with something other than getme's JSON, often a login page from a proxy or a redirect to a different address. Use the final HTTPS address you see in your browser.
 - **Phone timeout** or **Message dropped**: Confirm the phone is connected, then reopen the app to retry. The last good list remains available.
 - **Showing 52 of N**: The watch displays the first 52 server-ordered items. Other items remain on the server. Clear checked affects only the visible checked items.
 - **Not saved; refresh to retry**: Reopen or refresh with the phone connected to retry pending edits.
 - **List changed**: The server rejected a stale edit. Let the list refresh, then retry your intended change.
-- **Invalid server item** or **Invalid sync data**: Update getme and verify its JSON API returns positive item IDs and non-empty names.
+- **Invalid server item** or **Invalid sync data**: Update getme and check that `/api/list` returns positive item IDs and non-empty names.
 - If the app shows stale items, reopen it with the phone connected to trigger another sync.
 - Include the full getme path in settings, including any subdirectory used by the browser version.
 

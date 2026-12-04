@@ -9,11 +9,25 @@ module.exports = [
       {
         type: 'input',
         messageKey: 'getmeUrl',
-        label: 'GetMe URL',
-        description: 'Full URL to your getme install.',
+        label: 'getme URL',
+        description: 'The address you open getme at in a browser.',
         attributes: {
-          type: 'text',
-          placeholder: 'https://example.com/getme/'
+          type: 'url',
+          placeholder: 'https://list.example.com/',
+          autocapitalize: 'off',
+          autocorrect: 'off'
+        }
+      },
+      {
+        type: 'input',
+        messageKey: 'getmeToken',
+        label: 'API token',
+        description: 'Needed if your getme requires sign-in. Create one in getme under Settings → API tokens. Leave it blank for an open list.',
+        attributes: {
+          type: 'password',
+          placeholder: 'getme_…',
+          autocapitalize: 'off',
+          autocorrect: 'off'
         }
       }
     ]
