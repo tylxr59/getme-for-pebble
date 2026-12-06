@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.0
+
+- Moved checked items to the end of the list and unchecked items back to the top, matching the getme web app.
+
 ## 3.0.0
 
 - Required getme 3, the Docker version of the server. To keep using a getme 2 server, stay on getme for Pebble 2.1.1.

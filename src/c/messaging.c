@@ -264,7 +264,8 @@ static void commit_sync(uint32_t seq) {
   bool covers_command = s_state.command != COMMAND_NONE && s_command_sent &&
                         s_state.command_seq <= seq;
 
-  // Only a refresh reorders the list; otherwise rows would shift under the
+  // Only a refresh applies the server's order. Toggles already moved their
+  // rows locally; background syncs keep them so nothing shifts under the
   // selection while the user is still checking items off.
   checklist_commit_replace(!(covers_command && s_state.command == COMMAND_FETCH));
   s_sync_in_progress = false;
@@ -400,7 +401,7 @@ void messaging_send_toggle_request(int32_t server_id, bool is_checked) {
   toggle->seq = next_request_seq();
   toggle->sent = false;
 
-  checklist_set_checked_by_server_id(server_id, is_checked);
+  checklist_toggle_by_server_id(server_id, is_checked);
   save_pending();
   notify_message_processed();
   pump_outbox();

@@ -56,7 +56,7 @@ This is a new Pebble app based on a fork of [Checklist](https://github.com/freak
 
 getme for Pebble talks to getme through PebbleKitJS on the paired phone. The watch sends add, toggle, clear, and refresh requests to the phone; the phone calls the getme JSON API; then the watch receives a fresh copy of the server list.
 
-Checking items off is shown on the watch immediately and saved in the background, so you can keep checking items while earlier changes save. Rows stay in place until the next refresh, even though getme moves checked items to the bottom. Temporary connection failures keep edits pending for retry after a refresh or reopen. Rejected or conflicting edits show an error and reconcile with the server.
+Checking items off is shown on the watch immediately and saved in the background, so you can keep checking items while earlier changes save. Like the getme web app, a checked item moves to the end of the list and an unchecked item moves back to the top, so the next item slides under the cursor. Background saves don't reorder rows; a refresh puts the list in getme's order. Temporary connection failures keep edits pending for retry after a refresh or reopen. Rejected or conflicting edits show an error and reconcile with the server.
 
 The watch keeps a cached list and a persistent outbox of pending edits. getme remains the canonical list.
 

@@ -316,3 +316,27 @@ bool checklist_set_checked_by_server_id(int32_t server_id, bool is_checked) {
 
   return false;
 }
+
+bool checklist_toggle_by_server_id(int32_t server_id, bool is_checked) {
+  for (int i = 0; i < s_checklist_length; i++) {
+    if (s_checklist_items[i].server_id != server_id) {
+      continue;
+    }
+
+    ChecklistItem item = s_checklist_items[i];
+    item.is_checked = is_checked;
+    if (is_checked) {
+      memmove(&s_checklist_items[i], &s_checklist_items[i + 1],
+              sizeof(ChecklistItem) * (s_checklist_length - i - 1));
+      s_checklist_items[s_checklist_length - 1] = item;
+    } else {
+      memmove(&s_checklist_items[1], &s_checklist_items[0],
+              sizeof(ChecklistItem) * i);
+      s_checklist_items[0] = item;
+    }
+    recount_checked_items();
+    return true;
+  }
+
+  return false;
+}

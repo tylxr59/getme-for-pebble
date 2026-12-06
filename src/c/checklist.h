@@ -54,6 +54,13 @@ extern bool checklist_set_checked_by_server_id(int32_t server_id,
                                                bool is_checked);
 
 /*
+ * Sets the checked state of an item and moves it like the getme web app does:
+ * a checked item goes to the end of the list, an unchecked item to the top.
+ * Returns false when no item has the given server id.
+ */
+extern bool checklist_toggle_by_server_id(int32_t server_id, bool is_checked);
+
+/*
  * Returns the checklist item referred to by the given id
  */
 extern ChecklistItem *checklist_get_item_by_id(int id);
