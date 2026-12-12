@@ -1,3 +1,5 @@
+var valid = require('./validation');
+
 // Sends sync envelopes to the getme 3 API. Envelopes keep the shape the
 // phone persists ({action: 'read'} or {action: 'apply', revision,
 // operations}) so edits saved before an upgrade still go out unchanged.
@@ -23,10 +25,17 @@ module.exports = function (XHR, getToken) {
     }, 15000);
 
     var read = body.action === 'read';
-    req.open(read ? 'GET' : 'POST', baseUrl + (read ? 'api/list' : 'api/list/operations'), true);
     var token = getToken ? getToken() : '';
-    if (token) req.setRequestHeader('Authorization', 'Bearer ' + token);
-    if (!read) req.setRequestHeader('Content-Type', 'application/json');
+    if (token && !/^getme_[A-Za-z0-9_-]+$/.test(token)) {
+      return finish(failure('Check API token', true));
+    }
+    try {
+      req.open(read ? 'GET' : 'POST', baseUrl + (read ? 'api/list' : 'api/list/operations'), true);
+      if (token) req.setRequestHeader('Authorization', 'Bearer ' + token);
+      if (!read) req.setRequestHeader('Content-Type', 'application/json');
+    } catch (e) {
+      return finish(failure('Check GetMe URL and token', true));
+    }
 
     req.onload = function () {
       var data;
@@ -38,15 +47,16 @@ module.exports = function (XHR, getToken) {
         if (req.status === 401) {
           return finish(failure(token ? 'Check API token' : 'Set API token', true, 'unauthorized'));
         }
-        if (!apiError) {
+        if (!apiError || typeof apiError.message !== 'string' || typeof apiError.code !== 'string') {
           return finish(failure(req.status === 404 || req.status === 405 ?
             'Needs getme 3 server' : 'HTTP ' + req.status, true));
         }
         return finish(failure(apiError.message || 'HTTP ' + req.status,
           req.status >= 500 || req.status === 429, apiError.code));
       }
-      // An HTTP-to-HTTPS or directory redirect can hand back the web page.
-      if (!data || typeof data.revision !== 'number' || !data.items || typeof data.items.length !== 'number') {
+      // A redirect may return a list without confirming the write. Validate
+      // before advancing the revision chain or acknowledging a pending edit.
+      if (!valid.confirmed(data, body)) {
         return finish(failure('Bad server response', true));
       }
       finish(null, data);

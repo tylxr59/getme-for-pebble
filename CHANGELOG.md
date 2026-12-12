@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0
+
+- Added slow scrolling for names that do not fit their row. Leave an item highlighted for 0.75 seconds to start scrolling.
+- Extended synced names to the full 160 UTF-8 bytes supported by getme. The offline cache still shows up to 89 bytes after a restart.
+- Improved the contrast of checked items and kept the strike-through visible while names scroll.
+- Added checks for invalid settings and malformed sync messages. Pending edits stay queued when the server response does not confirm the save.
+
 ## 3.1.0
 
 - Moved checked items to the end of the list and unchecked items back to the top, matching the getme web app.

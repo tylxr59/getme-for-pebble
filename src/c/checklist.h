@@ -3,7 +3,9 @@
 #include <pebble.h>
 #include <string.h>
 
+// Keep the persisted dictation journal and v4 cache layout stable.
 #define MAX_NAME_LENGTH 90
+#define SERVER_NAME_LENGTH 161
 #define MAX_CHECKLIST_ITEMS 52
 
 typedef struct ChecklistItem {
@@ -11,7 +13,7 @@ typedef struct ChecklistItem {
   int32_t server_id;
 
   // the name displayed for the item
-  char name[MAX_NAME_LENGTH];
+  char name[SERVER_NAME_LENGTH];
 
   // is the item checked?
   bool is_checked;

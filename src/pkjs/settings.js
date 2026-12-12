@@ -12,10 +12,13 @@ function payloadValue(payload, name) {
 // Returns the getme base URL with a trailing slash, which API paths are
 // appended to. A pasted page URL like .../index.php resolves to its folder.
 function normalizeGetmeUrl(url) {
-  url = String(url || '').replace(/^\s+|\s+$/g, '').replace(/[?#].*$/, '');
-  var match = /^(https?:\/\/[^\/]+)(\/.*)?$/i.exec(url);
-  if (!match) return '';
-  var path = match[2] || '/';
+  if (typeof url !== 'string') return '';
+  url = url.replace(/^\s+|\s+$/g, '').replace(/[?#].*$/, '');
+  // Reject embedded credentials, ambiguous separators and invalid ports.
+  if (/[\s\x00-\x1f\x7f-\x9f\\<>"']/.test(url)) return '';
+  var match = /^(https?:\/\/(?:\[[0-9a-f:.]+\]|[^\/:@%\[\]]+)(?::(\d{1,5}))?)(\/.*)?$/i.exec(url);
+  if (!match || (match[2] && (+match[2] < 1 || +match[2] > 65535))) return '';
+  var path = match[3] || '/';
   path = path.replace(/\/[^\/]+\.(php|html?)$/i, '/');
   if (!/\/$/.test(path)) path += '/';
   return match[1] + path;

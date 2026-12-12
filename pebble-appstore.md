@@ -23,6 +23,7 @@ Features:
 - Optional Quick Launch shortcut that opens straight into dictation
 - Touch support: swipe to scroll, tap twice to act on a row
 - Wrap-around scrolling and a Larger text option
+- Slowly scrolls long names when you leave an item highlighted
 - Toggle items checked or unchecked
 - Clear specific visible completed items from getme
 - Keeps showing your last synced list if your phone or server is unavailable

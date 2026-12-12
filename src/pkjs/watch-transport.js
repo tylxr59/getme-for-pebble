@@ -1,10 +1,12 @@
 module.exports = function (Pebble, keys) {
 var messageKeys = keys;
 var MAX_CHECKLIST_ITEMS = 52;
-var MAX_NAME_BYTES = 89;
+var MAX_NAME_BYTES = 160;
 
 // The watch's name buffer is measured in UTF-8 bytes, not JS characters.
-function truncateItemName(name) {
+function watchText(name, limit) {
+  // Older lists may contain controls. Never send embedded NULs to C.
+  name = name.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
   var bytes = 0;
   var end = 0;
   while (end < name.length) {
@@ -17,7 +19,10 @@ function truncateItemName(name) {
       units = 2;
       size = 4;
     }
-    if (bytes + size > MAX_NAME_BYTES) break;
+    if (bytes + size > limit) break;
+    if (units === 1 && code >= 0xD800 && code <= 0xDFFF) {
+      name = name.substring(0, end) + '\uFFFD' + name.substring(end + 1);
+    }
     bytes += size;
     end += units;
   }
@@ -44,7 +49,7 @@ function sendMessage(dict, callback) {
   Pebble.sendAppMessage(dict, function () {
     if (callback) callback(null);
   }, function () {
-    console.log('Failed to send AppMessage: ' + JSON.stringify(dict));
+    console.log('Failed to send AppMessage');
     if (callback) callback(new Error('Phone transfer failed'));
   });
 }
@@ -72,7 +77,7 @@ function sendError(seq, error, callback) {
     String(error || 'Sync failed');
   var dict = {};
   dict[KEY_REQUEST_SEQ] = seq;
-  dict[KEY_SYNC_ERROR] = message.substring(0, 60);
+  dict[KEY_SYNC_ERROR] = watchText(message, 60);
   dict[messageKeys.KEY_RETRYABLE] = error && error.retryable ? 1 : 0;
   sendMessage(dict, callback);
 }
@@ -103,18 +108,12 @@ function sendItems(seq, snapshot, callback) {
       }
 
       var item = items[index];
-      var itemId = parseInt(item.id, 10);
-      var itemName = truncateItemName(String(item.name || ''));
-      if (!(itemId > 0) || !itemName) {
-        return callback(new Error('Invalid server item'));
-      }
-
       var dict = {};
       dict[KEY_REQUEST_SEQ] = seq;
       dict[KEY_SYNC_ITEM] = 1;
       dict[KEY_ITEM_INDEX] = index;
-      dict[KEY_ITEM_ID] = itemId;
-      dict[KEY_ITEM_NAME] = itemName;
+      dict[KEY_ITEM_ID] = item.id;
+      dict[KEY_ITEM_NAME] = watchText(item.name, MAX_NAME_BYTES);
       dict[KEY_ITEM_CHECKED] = Number(item.checked) === 1 ? 1 : 0;
       index++;
       sendMessage(dict, function (itemError) {

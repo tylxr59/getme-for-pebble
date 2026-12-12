@@ -292,8 +292,7 @@ static void commit_sync(uint32_t seq) {
 }
 
 static void handle_request_error(uint32_t seq, const char *message) {
-  APP_LOG(APP_LOG_LEVEL_ERROR, "Request %lu failed: %s", (unsigned long)seq,
-          message);
+  APP_LOG(APP_LOG_LEVEL_ERROR, "Request %lu failed", (unsigned long)seq);
   cancel_sync();
 
   if (s_state.command != COMMAND_NONE && s_command_sent && s_state.command_seq <= seq) {
@@ -453,14 +452,44 @@ bool messaging_get_status(char *buffer, size_t buffer_size) {
   return true;
 }
 
+// Pebble integers can occupy one, two or four bytes. Only read the
+// declared width, and reject negative values for our unsigned fields.
+static bool read_number(const Tuple *tuple, uint32_t *out) {
+  if (!tuple || (tuple->type != TUPLE_INT && tuple->type != TUPLE_UINT)) return false;
+  switch (tuple->length) {
+    case 1:
+      if (tuple->type == TUPLE_INT && tuple->value->int8 < 0) return false;
+      *out = tuple->value->uint8;
+      return true;
+    case 2:
+      if (tuple->type == TUPLE_INT && tuple->value->int16 < 0) return false;
+      *out = tuple->value->uint16;
+      return true;
+    case 4:
+      if (tuple->type == TUPLE_INT && tuple->value->int32 < 0) return false;
+      *out = tuple->value->uint32;
+      return true;
+    default:
+      return false;
+  }
+}
+
+static bool valid_string(const Tuple *tuple, size_t capacity) {
+  if (!tuple || tuple->type != TUPLE_CSTRING ||
+      tuple->length < 2 || tuple->length > capacity) return false;
+  const char *text = tuple->value->cstring;
+  return text[tuple->length - 1] == '\0' && strlen(text) + 1 == tuple->length;
+}
+
 void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   if (dict_find(iterator, MESSAGE_KEY_KEY_CONFIG_CHANGED) != NULL ||
       dict_find(iterator, MESSAGE_KEY_KEY_PHONE_READY) != NULL) {
     Tuple *ready = dict_find(iterator, MESSAGE_KEY_KEY_PHONE_READY);
     if (!ready) ready = dict_find(iterator, MESSAGE_KEY_KEY_CONFIG_CHANGED);
-    if (ready->value->int32 != 2) { fail_all_requests("Update the phone bridge"); return; }
+    uint32_t version, flags;
+    if (!read_number(ready, &version) || version != 2) { fail_all_requests("Update the phone bridge"); return; }
     Tuple *watch_settings = dict_find(iterator, MESSAGE_KEY_KEY_WATCH_SETTINGS);
-    if (watch_settings && settings_apply(watch_settings->value->int32)) notify_message_processed();
+    if (read_number(watch_settings, &flags) && settings_apply(flags)) notify_message_processed();
     if (dict_find(iterator, MESSAGE_KEY_KEY_CONFIG_CHANGED)) {
       bool had_pending = s_state.num_toggles > 0 || (s_state.command != COMMAND_NONE && s_state.command != COMMAND_FETCH);
       s_state.num_toggles = 0;
@@ -475,47 +504,45 @@ void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   }
 
   Tuple *seq_tuple = dict_find(iterator, MESSAGE_KEY_KEY_REQUEST_SEQ);
-  if (seq_tuple == NULL || !seq_is_current(seq_tuple->value->uint32)) {
+  uint32_t seq;
+  if (!read_number(seq_tuple, &seq) || !seq_is_current(seq)) {
     APP_LOG(APP_LOG_LEVEL_WARNING, "Ignoring stale or unsequenced message");
     return;
   }
-  uint32_t seq = seq_tuple->value->uint32;
 
   Tuple *sync_error_tuple = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_ERROR);
   if (sync_error_tuple != NULL) {
     Tuple *retryable = dict_find(iterator, MESSAGE_KEY_KEY_RETRYABLE);
-    if (retryable && retryable->value->int32) {
+    uint32_t retry = 0;
+    if (!valid_string(sync_error_tuple, sizeof(s_last_error)) ||
+        !read_number(retryable, &retry) || retry > 1) {
+      fail_all_requests("Invalid sync error; retry");
+      return;
+    }
+    if (retry) {
       fail_all_requests(sync_error_tuple->value->cstring);
       return;
     }
-    if (sync_error_tuple->type != TUPLE_CSTRING ||
-        sync_error_tuple->length <= 1) {
-      handle_request_error(seq, "Sync failed");
-    } else {
-      char error[sizeof(s_last_error)];
-      strncpy(error, sync_error_tuple->value->cstring, sizeof(error) - 1);
-      error[sizeof(error) - 1] = '\0';
-      handle_request_error(seq, error);
-    }
+    handle_request_error(seq, sync_error_tuple->value->cstring);
     update_request_timer();
     return;
   }
 
   Tuple *sync_begin_tuple = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_BEGIN);
   if (sync_begin_tuple != NULL) {
-    Tuple *version = dict_find(iterator, MESSAGE_KEY_KEY_PROTOCOL_VERSION);
-    if (!version || version->value->int32 != 2) { fail_all_requests("Update the phone bridge"); return; }
-    Tuple *revision = dict_find(iterator, MESSAGE_KEY_KEY_REVISION);
-    if (!revision) { fail_all_requests("Missing list revision"); return; }
-    s_pending_revision = revision->value->uint32;
-    Tuple *total = dict_find(iterator, MESSAGE_KEY_KEY_TOTAL_ITEMS);
-    s_pending_total_items = total ? total->value->int32 : 0;
-    int expected = sync_begin_tuple->value->int32;
-    if (expected < 0 || expected > MAX_CHECKLIST_ITEMS) {
-      fail_all_requests("Invalid snapshot size; retry");
-      update_request_timer();
+    uint32_t version, total, expected;
+    if (!read_number(dict_find(iterator, MESSAGE_KEY_KEY_PROTOCOL_VERSION), &version) || version != 2) {
+      fail_all_requests("Update the phone bridge");
       return;
     }
+    if (!read_number(dict_find(iterator, MESSAGE_KEY_KEY_REVISION), &s_pending_revision) ||
+        !read_number(dict_find(iterator, MESSAGE_KEY_KEY_TOTAL_ITEMS), &total) ||
+        total > INT32_MAX || !read_number(sync_begin_tuple, &expected) ||
+        expected != (total > MAX_CHECKLIST_ITEMS ? MAX_CHECKLIST_ITEMS : total)) {
+      fail_all_requests("Invalid snapshot size; retry");
+      return;
+    }
+    s_pending_total_items = total;
 
     s_sync_seq = seq;
     s_expected_sync_items = expected;
@@ -540,22 +567,19 @@ void inbox_received_callback(DictionaryIterator *iterator, void *context) {
     Tuple *name_tuple = dict_find(iterator, MESSAGE_KEY_KEY_ITEM_NAME);
     Tuple *checked_tuple = dict_find(iterator, MESSAGE_KEY_KEY_ITEM_CHECKED);
 
-    bool valid_item = index_tuple != NULL && id_tuple != NULL &&
-                      name_tuple != NULL && checked_tuple != NULL &&
-                      index_tuple->value->int32 == s_received_sync_items &&
+    uint32_t index, id, checked;
+    bool valid_item = read_number(index_tuple, &index) && index == (uint32_t)s_received_sync_items &&
                       s_received_sync_items < s_expected_sync_items &&
-                      id_tuple->value->int32 > 0 &&
-                      name_tuple->type == TUPLE_CSTRING &&
-                      name_tuple->length > 1;
+                      read_number(id_tuple, &id) && id > 0 && id <= INT32_MAX &&
+                      read_number(checked_tuple, &checked) && checked <= 1 &&
+                      valid_string(name_tuple, SERVER_NAME_LENGTH);
     if (!valid_item) {
       fail_all_requests("Invalid sync data; retry");
       update_request_timer();
       return;
     }
 
-    checklist_add_remote_item(id_tuple->value->int32,
-                              name_tuple->value->cstring,
-                              checked_tuple->value->int32 != 0);
+    checklist_add_remote_item(id, name_tuple->value->cstring, checked != 0);
     s_received_sync_items++;
   }
 

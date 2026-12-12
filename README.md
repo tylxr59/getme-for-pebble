@@ -16,7 +16,7 @@
 
 ---
 
-getme for Pebble is a Pebble Time 2 companion app for [getme](https://github.com/tylxr59/getme), a self-hosted household grocery list. Based on a fork of [Checklist](https://github.com/freakified/PebbleChecklist), it keeps the fast, button-first watch UI while syncing against your getme server over your paired phone. It uses its own UUID, so it can sit alongside Checklist without conflict.
+getme for Pebble is a Pebble Time 2 companion app for [getme](https://github.com/tylxr59/getme), a self-hosted household grocery list. It syncs with your getme server through your paired phone and keeps your list available offline.
 
 <p align="center">
   <img src="demo_animation.gif" alt="getme for Pebble demo" width="216" height="252">
@@ -38,6 +38,8 @@ Requires a Pebble Time 2 (`emery`) and a [getme 3](https://github.com/tylxr59/ge
 
 ## Controls
 
+Leave an item highlighted to read a name that does not fit its row. After a short pause, the name scrolls slowly across the screen. Move to another row to stop it. Synced names can use all 160 UTF-8 bytes supported by getme. When reopening offline, the watch shows its cached preview of up to 89 bytes until the next sync.
+
 - **UP / DOWN:** Move through items (wraps around by default; hold to stop at either end).
 - **SELECT:** Add an item, toggle the selected item, or clear checked items.
 - **BACK:** Dismiss a message or exit.
@@ -52,6 +54,8 @@ In companion settings, you can toggle **Wrap-around scrolling**, **Larger text**
 - **`Needs getme 3 server` / `Bad server response`:** Check that you're pointing at the final HTTPS URL of a getme 3 server (not a proxy login redirect).
 - **`Showing 52 of N`:** The watch displays the first 52 server-ordered items; **Clear checked** only removes the checked items visible on the watch.
 
-## License
+## Credits and license
 
-MIT. See [LICENSE](LICENSE). Forked from [Checklist](https://github.com/freakified/PebbleChecklist) by freakified.
+Thanks to [Dan Tilden (@freakified)](https://github.com/freakified) for [Checklist](https://github.com/freakified/PebbleChecklist), the original watch app that getme for Pebble grew from. The two apps have distinct UUIDs and can be installed together.
+
+Released under the [MIT license](LICENSE).

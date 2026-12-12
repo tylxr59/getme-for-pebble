@@ -69,14 +69,14 @@ test('clear sends frozen watch targets even when other items changed', function 
 test('snapshot explicitly declares omitted items and respects UTF-8 limits', function () {
   var messages = [];
   var transport = createTransport({ sendAppMessage: function (body, done) { messages.push(body); done(); } }, keys);
-  var items = Array.from({ length: 60 }, function (_, i) { return { id: i + 1, name: '🥑'.repeat(30), checked: 0 }; });
+  var items = Array.from({ length: 60 }, function (_, i) { return { id: i + 1, name: '🥑'.repeat(41), checked: 0 }; });
   transport.snapshot(7, { revision: 12, items: items }, function (error) { assert.equal(error, null); });
   assert.equal(messages[0][keys.KEY_SYNC_BEGIN], 52);
   assert.equal(messages[0][keys.KEY_TOTAL_ITEMS], 60);
   assert.equal(messages[0][keys.KEY_REVISION], 12);
   assert.equal(messages[0][keys.KEY_PROTOCOL_VERSION], 2);
   assert.equal(messages.length, 54);
-  assert.equal(messages[1][keys.KEY_ITEM_NAME], '🥑'.repeat(22));
+  assert.equal(messages[1][keys.KEY_ITEM_NAME], '🥑'.repeat(40));
 });
 test('Clay settings override legacy URL and normalize directory URL', function () {
   var saved = storage(); saved.setItem('getmeUrl', 'http://old/');

@@ -19,9 +19,16 @@ static int s_replace_length;
 static int s_replace_num_checked;
 static bool s_replace_in_progress;
 
-// storage parameters
-static int s_items_per_block;
-static int s_block_size;
+// Store the same 89-byte preview as v4 to leave space for the durable
+// journal. Synced rows hold the full 160 bytes in memory.
+typedef struct {
+  int32_t server_id;
+  char name[MAX_NAME_LENGTH];
+  bool is_checked;
+  uint8_t sublist_id;
+} CachedItem;
+
+#define ITEMS_PER_BLOCK (PERSIST_DATA_MAX_LENGTH / sizeof(CachedItem))
 
 static void read_data_from_storage(void);
 static void save_data_to_storage(void);
@@ -54,10 +61,6 @@ static void recount_checked_items(void) {
 }
 
 void checklist_init(void) {
-  // determine storage params
-  s_items_per_block =  PERSIST_DATA_MAX_LENGTH / sizeof(ChecklistItem);
-  s_block_size = sizeof(ChecklistItem) * s_items_per_block;
-
   read_data_from_storage();
 }
 
@@ -174,17 +177,23 @@ static void read_data_from_storage(void) {
     return;
   }
 
-  // load the checklist by the block
-  int num_blocks_required =
-      blocks_for_length(s_checklist_length, s_items_per_block);
-
-  for(int block = 0; block < num_blocks_required; block++) {
+  CachedItem items[ITEMS_PER_BLOCK];
+  for (int block = 0; block < blocks_for_length(s_checklist_length, ITEMS_PER_BLOCK); block++) {
     if (persist_read_data(PERSIST_KEY_CHECKLIST_BLOCK_FIRST + block,
-                          &s_checklist_items[block * s_items_per_block],
-                          s_block_size) != s_block_size) {
-      APP_LOG(APP_LOG_LEVEL_ERROR, "Missing saved checklist block: %d", block);
+                          items, sizeof(items)) != sizeof(items)) {
       reset_checklist();
       return;
+    }
+    for (int j = 0; j < (int)ITEMS_PER_BLOCK; j++) {
+      int i = block * ITEMS_PER_BLOCK + j;
+      if (i >= s_checklist_length) break;
+      ChecklistItem *item = &s_checklist_items[i];
+      item->server_id = items[j].server_id;
+      memcpy(item->name, items[j].name, MAX_NAME_LENGTH);
+      item->name[MAX_NAME_LENGTH - 1] = '\0';
+      utf8_trim_partial(item->name);
+      item->is_checked = items[j].is_checked;
+      item->sublist_id = items[j].sublist_id;
     }
   }
 
@@ -199,15 +208,19 @@ static void save_data_to_storage(void) {
   persist_write_int(PERSIST_KEY_CHECKLIST_LENGTH, s_checklist_length);
   persist_write_int(PERSIST_KEY_CHECKLIST_NUM_CHECKED , s_checklist_num_checked);
 
-  // save the rest of the checklist
-  // calculate how many persist blocks we'll need
-  int num_blocks_required =
-      blocks_for_length(s_checklist_length, s_items_per_block);
-
-  for(int block = 0; block < num_blocks_required; block++) {
-    persist_write_data(PERSIST_KEY_CHECKLIST_BLOCK_FIRST + block,
-                       &s_checklist_items[block * s_items_per_block],
-                       s_block_size);
+  for (int block = 0; block < blocks_for_length(s_checklist_length, ITEMS_PER_BLOCK); block++) {
+    CachedItem items[ITEMS_PER_BLOCK] = {0};
+    for (int j = 0; j < (int)ITEMS_PER_BLOCK; j++) {
+      int i = block * ITEMS_PER_BLOCK + j;
+      if (i >= s_checklist_length) break;
+      ChecklistItem *item = &s_checklist_items[i];
+      items[j].server_id = item->server_id;
+      strncpy(items[j].name, item->name, MAX_NAME_LENGTH - 1);
+      utf8_trim_partial(items[j].name);
+      items[j].is_checked = item->is_checked;
+      items[j].sublist_id = item->sublist_id;
+    }
+    persist_write_data(PERSIST_KEY_CHECKLIST_BLOCK_FIRST + block, items, sizeof(items));
   }
 }
 
@@ -237,8 +250,8 @@ void checklist_add_remote_item(int32_t server_id, const char *name,
   }
 
   s_replace_items[s_replace_length].server_id = server_id;
-  strncpy(s_replace_items[s_replace_length].name, name, MAX_NAME_LENGTH - 1);
-  s_replace_items[s_replace_length].name[MAX_NAME_LENGTH - 1] = '\0';
+  strncpy(s_replace_items[s_replace_length].name, name, SERVER_NAME_LENGTH - 1);
+  s_replace_items[s_replace_length].name[SERVER_NAME_LENGTH - 1] = '\0';
   utf8_trim_partial(s_replace_items[s_replace_length].name);
   s_replace_items[s_replace_length].is_checked = is_checked;
   s_replace_items[s_replace_length].sublist_id = 0;

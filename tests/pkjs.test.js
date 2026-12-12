@@ -169,3 +169,94 @@ test('dictation strips trailing sentence punctuation before submitting an operat
     KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 0 } });
   assert.equal(app.requests[0].body.operations[0].name, 'Milk');
 });
+
+test('malformed snapshots never begin a transfer or confirm an edit', function () {
+  var good = { id: 1, name: 'Tea', checked: false };
+  [{ revision: 1, items: { length: 1 } }, { revision: -1, items: [] },
+    { revision: 0x100000000, items: [] }, { revision: 1, items: [good, null] },
+    { revision: 1, items: [good, good] },
+    { revision: 1, items: [{ id: '3x', name: 'Tea', checked: 1 }] },
+    { revision: 1, items: [{ id: 0x80000000, name: 'Tea', checked: 0 }] },
+    { revision: 1, items: [{ id: 2, name: 'Tea', checked: 'false' }] },
+    { revision: 1, items: [{ id: 2, name: {}, checked: true }] }
+  ].forEach(function (data) {
+    var app = bridge({ getmeUrl: url }, function (xhr) {
+      xhr.status = 200;
+      xhr.responseText = JSON.stringify(data);
+      xhr.onload();
+    });
+    fetchList(app, 1);
+    assert.equal(app.messages.length, 1);
+    assert.equal(app.messages[0][keys.KEY_RETRYABLE], 1);
+  });
+});
+
+test('a successful write needs matching results before confirming the watch edit', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr, request) {
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify({ revision: 1, items: [],
+      results: [{ id: 'other', status: 'applied' }] });
+    xhr.onload();
+  });
+  app.listeners.appmessage({ payload: { KEY_ADD_REQUEST: 'Tea', KEY_REQUEST_SEQ: 1,
+    KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 0 } });
+  assert.equal(app.messages[0][keys.KEY_RETRYABLE], 1);
+  assert.ok(JSON.parse(app.storage['sync:' + url]).pending[1]);
+  assert.equal(JSON.parse(app.storage['sync:' + url]).chain, null);
+});
+
+test('watch mutations require a revision, valid fields and a bounded acknowledgement', function () {
+  [{ KEY_ADD_REQUEST: 'Tea', KEY_REVISION: undefined },
+    { KEY_ADD_REQUEST: 'Tea', KEY_ACK_SEQ: 9 },
+    { KEY_TOGGLE_REQUEST: 1, KEY_ITEM_ID: 2, KEY_ITEM_CHECKED: 2 },
+    { KEY_CLEAR_CHECKED_REQUEST: 1, KEY_TARGET_IDS: [1, 0, 0] },
+    { KEY_CLEAR_CHECKED_REQUEST: 1, KEY_TARGET_IDS: [257, 0, 0, 0] },
+    { KEY_CLEAR_CHECKED_REQUEST: 1, KEY_TARGET_IDS: [1, 0, 0, 0], KEY_ADD_REQUEST: 'Tea' }
+  ].forEach(function (payload) {
+    var app = bridge({ getmeUrl: url });
+    app.listeners.appmessage({ payload: Object.assign({ KEY_REQUEST_SEQ: 2,
+      KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 0 }, payload) });
+    assert.equal(app.requests.length, 0);
+    assert.equal(app.messages[0][keys.KEY_RETRYABLE], 1);
+  });
+});
+
+test('valid visible target IDs and a matching result confirm the save', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr, request) {
+    var op = request.body.operations[0];
+    assert.deepEqual(op.item_ids, [7, 513]);
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify({ revision: 1, items: [],
+      results: [{ id: op.id, status: 'applied' }] });
+    xhr.onload();
+  });
+  app.listeners.appmessage({ payload: { KEY_REQUEST_SEQ: 1, KEY_PROTOCOL_VERSION: 2,
+    KEY_REVISION: 0, KEY_CLEAR_CHECKED_REQUEST: 1, KEY_TARGET_IDS: [7, 0, 0, 0, 1, 2, 0, 0] } });
+  assert.equal(app.messages[1][keys.KEY_SYNC_DONE], 1);
+});
+
+test('unsafe settings do not reach XMLHttpRequest', function () {
+  [{ getmeUrl: 'https://user@example.com/' }, { getmeUrl: 'https://example.com:70000/' },
+    { getmeUrl: 'https://example.com\\other/' }, { getmeUrl: 'https://example.com/a b/' },
+    { getmeUrl: url, getmeToken: 'getme_abc\r\nbad' }
+  ].forEach(function (settings) {
+    var app = bridge({ 'clay-settings': JSON.stringify(settings) });
+    fetchList(app, 1);
+    assert.equal(app.requests.length, 0);
+    assert.equal(app.messages[0][keys.KEY_RETRYABLE], 1);
+  });
+});
+
+test('legacy controls and partial characters are safe for the watch display', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr) {
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify({ revision: 1, items: [
+      { id: 3, name: 'a\0b\nc\ud800', checked: true },
+      { id: 4, name: 'x'.repeat(159) + '🥑', checked: false }
+    ] });
+    xhr.onload();
+  });
+  fetchList(app, 1);
+  assert.equal(app.messages[1][keys.KEY_ITEM_NAME], 'a b c\ufffd');
+  assert.equal(app.messages[2][keys.KEY_ITEM_NAME], 'x'.repeat(159));
+});

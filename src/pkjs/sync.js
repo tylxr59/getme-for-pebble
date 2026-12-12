@@ -44,7 +44,11 @@ module.exports = function (storage, getUrl, http, watch) {
       });
     }
     if (url !== getUrl()) { active = false; process(); return; }
-    if (!url) return complete(new Error('Set GetMe URL'));
+    if (!url) {
+      var configError = new Error('Set GetMe URL');
+      configError.retryable = true;
+      return complete(configError);
+    }
     if (request.error) return complete(request.error);
     if (request.type === 'read') return http(url, { version: 1, action: 'read' }, complete);
     try { state = load(url); }

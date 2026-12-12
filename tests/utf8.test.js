@@ -36,3 +36,16 @@ test('watch truncation preserves complete UTF-8 characters at every byte boundar
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('full synced names survive toggles and fit the v4 offline cache', function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'getme-cache-'));
+  try {
+    var binary = path.join(dir, 'test');
+    childProcess.execFileSync('cc', ['-Wall', '-Werror', '-I', path.join(__dirname, 'fixtures'),
+      '-I', path.join(__dirname, '../src/c'), path.join(__dirname, 'fixtures/checklist.c'),
+      path.join(__dirname, '../src/c/checklist.c'), path.join(__dirname, '../src/c/util.c'), '-o', binary]);
+    childProcess.execFileSync(binary);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
