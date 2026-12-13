@@ -12,10 +12,13 @@ static uint32_t checksum(const void *data, size_t size) {
   for (size_t i = 0; i < size; i++) hash = (hash ^ bytes[i]) * 16777619u;
   return hash;
 }
-static bool read_bank(int bank, void *data, size_t size, Header *header) {
+static bool read_header(int bank, size_t size, Header *header) {
   int key = BANK_FIRST + bank * BANK_SIZE;
-  if (persist_read_data(key, header, sizeof(*header)) != sizeof(*header) ||
-      header->size != size) return false;
+  return persist_read_data(key, header, sizeof(*header)) == sizeof(*header) &&
+         header->size == size;
+}
+static bool read_payload(int bank, void *data, size_t size, const Header *header) {
+  int key = BANK_FIRST + bank * BANK_SIZE;
   for (size_t offset = 0; offset < size; offset += PERSIST_DATA_MAX_LENGTH) {
     size_t length = size - offset;
     if (length > PERSIST_DATA_MAX_LENGTH) length = PERSIST_DATA_MAX_LENGTH;
@@ -27,13 +30,22 @@ static bool read_bank(int bank, void *data, size_t size, Header *header) {
 bool pending_store_read(void *data, size_t size) {
   if (size > MAX_BYTES) return false;
   Header headers[2];
-  bool valid[2];
-  // Read older first, then restore the newest valid bank.
-  for (int bank = 0; bank < 2; bank++) valid[bank] = read_bank(bank, data, size, &headers[bank]);
-  if (!valid[0] && !valid[1]) return false;
-  s_bank = valid[1] && (!valid[0] || headers[1].generation > headers[0].generation) ? 1 : 0;
-  s_generation = headers[s_bank].generation;
-  return read_bank(s_bank, data, size, &headers[s_bank]);
+  bool has[2];
+  for (int bank = 0; bank < 2; bank++) has[bank] = read_header(bank, size, &headers[bank]);
+  if (!has[0] && !has[1]) return false;
+  // Verify the newest bank first; only read the older bank if the newest is corrupt.
+  int first = has[1] && (!has[0] || headers[1].generation > headers[0].generation) ? 1 : 0;
+  int order[2] = { first, 1 - first };
+  for (int i = 0; i < 2; i++) {
+    int bank = order[i];
+    if (!has[bank]) continue;
+    if (read_payload(bank, data, size, &headers[bank])) {
+      s_bank = bank;
+      s_generation = headers[bank].generation;
+      return true;
+    }
+  }
+  return false;
 }
 bool pending_store_write(const void *data, size_t size) {
   if (size > MAX_BYTES) return false;

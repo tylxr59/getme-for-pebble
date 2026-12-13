@@ -14,7 +14,7 @@
 
 static char s_last_error[64];
 static bool s_has_error;
-static void (*s_message_processed_callback)(void);
+static void (*s_message_processed_callback)(bool list_changed);
 
 static uint32_t s_first_request_seq;
 
@@ -64,16 +64,16 @@ static void restore_pending(void) {
 
 static void pump_outbox(void);
 
-static void notify_message_processed(void) {
+static void notify_message_processed(bool list_changed) {
   if (s_message_processed_callback) {
-    s_message_processed_callback();
+    s_message_processed_callback(list_changed);
   }
 }
 
 static void set_last_error(const char *message) {
   snprintf(s_last_error, sizeof(s_last_error), "%s", message);
   s_has_error = true;
-  notify_message_processed();
+  notify_message_processed(false);
 }
 
 static uint32_t next_request_seq(void) {
@@ -203,10 +203,14 @@ static void pump_outbox(void) {
     return;
   }
 
-  if (!save_pending()) return;
+  bool is_mutation = !send_command || s_state.command != COMMAND_FETCH;
+  if (is_mutation && !save_pending()) return;
 
   uint32_t seq = send_command ? s_state.command_seq : toggle->seq;
-  AppMessageResult result = watch_protocol_send(&s_state, seq, send_command ? NULL : toggle);
+  bool cache_valid = send_command && s_state.command == COMMAND_FETCH &&
+                     s_state.num_toggles == 0 &&
+                     checklist_has_valid_cache_for_revision(s_state.revision, &s_total_items);
+  AppMessageResult result = watch_protocol_send(&s_state, seq, send_command ? NULL : toggle, cache_valid);
   if (result != APP_MSG_OK) {
     schedule_outbox_retry();
     return;
@@ -234,8 +238,10 @@ static void queue_command(CommandType type, const char *name) {
   s_state.command_seq = next_request_seq();
   s_command_sent = false;
   snprintf(s_state.command_name, sizeof(s_state.command_name), "%s", name ? name : "");
-  save_pending();
-  notify_message_processed();
+  if (type != COMMAND_FETCH) {
+    save_pending();
+  }
+  notify_message_processed(false);
   pump_outbox();
 }
 
@@ -246,8 +252,11 @@ static void handle_phone_ready(void) {
     s_phone_ready_timer = NULL;
   }
 
-  for (int i = 0; i < s_state.num_toggles; i++) {
-    checklist_set_checked_by_server_id(s_state.toggles[i].server_id, s_state.toggles[i].is_checked);
+  if (s_state.num_toggles > 0) {
+    for (int i = 0; i < s_state.num_toggles; i++) {
+      checklist_set_checked_by_server_id(s_state.toggles[i].server_id, s_state.toggles[i].is_checked);
+    }
+    notify_message_processed(true);
   }
   // Stable operation IDs make every pending mutation safe to resend.
   s_paused = false;
@@ -263,11 +272,15 @@ static void handle_phone_ready(void) {
 static void commit_sync(uint32_t seq) {
   bool covers_command = s_state.command != COMMAND_NONE && s_command_sent &&
                         s_state.command_seq <= seq;
+  bool was_fetch = covers_command && s_state.command == COMMAND_FETCH;
+  bool revision_changed = s_state.revision != s_pending_revision;
+  bool had_mutation = (covers_command && !was_fetch);
 
   // Only a refresh applies the server's order. Toggles already moved their
   // rows locally; background syncs keep them so nothing shifts under the
   // selection while the user is still checking items off.
-  checklist_commit_replace(!(covers_command && s_state.command == COMMAND_FETCH));
+  checklist_set_sync_meta(s_pending_revision, s_pending_total_items);
+  checklist_commit_replace(!was_fetch);
   s_sync_in_progress = false;
   s_total_items = s_pending_total_items;
   s_state.revision = s_pending_revision;
@@ -284,11 +297,14 @@ static void commit_sync(uint32_t seq) {
         !checklist_set_checked_by_server_id(toggle->server_id,
                                             toggle->is_checked)) {
       remove_toggle(i);
+      had_mutation = true;
     }
   }
 
-  save_pending();
-  notify_message_processed();
+  if (had_mutation || revision_changed) {
+    save_pending();
+  }
+  notify_message_processed(true);
 }
 
 static void handle_request_error(uint32_t seq, const char *message) {
@@ -299,6 +315,7 @@ static void handle_request_error(uint32_t seq, const char *message) {
     s_state.command = COMMAND_NONE;
   }
 
+  bool reverted = false;
   for (int i = s_state.num_toggles - 1; i >= 0; i--) {
     PendingToggle *toggle = &s_state.toggles[i];
     if (!toggle->sent || toggle->seq > seq) {
@@ -306,29 +323,42 @@ static void handle_request_error(uint32_t seq, const char *message) {
     }
     // Earlier toggles were processed; the next sync reports their result.
     if (toggle->seq == seq) {
-      checklist_set_checked_by_server_id(toggle->server_id,
-                                         toggle->confirmed_checked);
+      if (checklist_set_checked_by_server_id(toggle->server_id,
+                                             toggle->confirmed_checked)) {
+        reverted = true;
+      }
     }
     remove_toggle(i);
   }
 
   s_state.ack_seq = seq;
   save_pending();
-  set_last_error(message);
+  snprintf(s_last_error, sizeof(s_last_error), "%s", message);
+  s_has_error = true;
+  notify_message_processed(reverted);
 }
 
-void messaging_init(void (*processed_callback)(void)) {
+void messaging_init(void (*processed_callback)(bool list_changed)) {
   s_message_processed_callback = processed_callback;
-  s_state.next_seq = (uint32_t)time(NULL);
+  uint32_t now_seq = (uint32_t)time(NULL);
+  s_state.next_seq = now_seq;
   s_first_request_seq = s_state.next_seq + 1;
   restore_pending();
+  if (now_seq > s_state.next_seq) {
+    s_state.next_seq = now_seq;
+    if (s_state.command == COMMAND_NONE && s_state.num_toggles == 0) {
+      s_first_request_seq = s_state.next_seq + 1;
+    }
+  }
 
   app_message_register_inbox_received(inbox_received_callback);
   app_message_register_inbox_dropped(inbox_dropped_callback);
   app_message_register_outbox_failed(outbox_failed_callback);
   app_message_register_outbox_sent(outbox_sent_callback);
 
-  AppMessageResult result = app_message_open(INBOX_SIZE, OUTBOX_SIZE);
+  uint32_t inbox_size = app_message_inbox_size_maximum();
+  if (inbox_size > INBOX_SIZE) inbox_size = INBOX_SIZE;
+  AppMessageResult result = app_message_open(inbox_size, OUTBOX_SIZE);
   if (result != APP_MSG_OK) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "Failed to open AppMessage: %d", result);
   }
@@ -402,7 +432,7 @@ void messaging_send_toggle_request(int32_t server_id, bool is_checked) {
 
   checklist_toggle_by_server_id(server_id, is_checked);
   save_pending();
-  notify_message_processed();
+  notify_message_processed(true);
   pump_outbox();
 }
 
@@ -489,13 +519,14 @@ void inbox_received_callback(DictionaryIterator *iterator, void *context) {
     uint32_t version, flags;
     if (!read_number(ready, &version) || version != 2) { fail_all_requests("Update the phone bridge"); return; }
     Tuple *watch_settings = dict_find(iterator, MESSAGE_KEY_KEY_WATCH_SETTINGS);
-    if (read_number(watch_settings, &flags) && settings_apply(flags)) notify_message_processed();
+    if (read_number(watch_settings, &flags) && settings_apply(flags)) notify_message_processed(true);
     if (dict_find(iterator, MESSAGE_KEY_KEY_CONFIG_CHANGED)) {
       bool had_pending = s_state.num_toggles > 0 || (s_state.command != COMMAND_NONE && s_state.command != COMMAND_FETCH);
       s_state.num_toggles = 0;
       s_state.command = COMMAND_NONE;
       s_state.revision = 0;
       s_first_request_seq = s_state.next_seq + 1;
+      checklist_clear_cache_meta();
       save_pending();
       if (had_pending) set_last_error("Server changed; edits discarded");
     }
@@ -528,6 +559,32 @@ void inbox_received_callback(DictionaryIterator *iterator, void *context) {
     return;
   }
 
+  Tuple *sync_unchanged_tuple = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_UNCHANGED);
+  if (sync_unchanged_tuple != NULL) {
+    uint32_t version, revision;
+    if (!read_number(dict_find(iterator, MESSAGE_KEY_KEY_PROTOCOL_VERSION), &version) || version != 2) {
+      fail_all_requests("Update the phone bridge");
+      return;
+    }
+    int cached_total = s_total_items;
+    if (!read_number(dict_find(iterator, MESSAGE_KEY_KEY_REVISION), &revision) ||
+        revision != s_state.revision || s_state.num_toggles > 0 ||
+        !checklist_has_valid_cache_for_revision(revision, &cached_total)) {
+      fail_all_requests("Invalid sync data; retry");
+      update_request_timer();
+      return;
+    }
+    s_total_items = cached_total;
+    s_sync_in_progress = false;
+    s_state.ack_seq = seq;
+    if (s_state.command == COMMAND_FETCH && s_command_sent && s_state.command_seq <= seq) {
+      s_state.command = COMMAND_NONE;
+    }
+    notify_message_processed(false);
+    update_request_timer();
+    return;
+  }
+
   Tuple *sync_begin_tuple = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_BEGIN);
   if (sync_begin_tuple != NULL) {
     uint32_t version, total, expected;
@@ -553,11 +610,52 @@ void inbox_received_callback(DictionaryIterator *iterator, void *context) {
             s_expected_sync_items);
   }
 
-  bool sync_message = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_ITEM) != NULL ||
+  bool sync_message = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_BATCH) != NULL ||
+                      dict_find(iterator, MESSAGE_KEY_KEY_SYNC_ITEM) != NULL ||
                       dict_find(iterator, MESSAGE_KEY_KEY_SYNC_DONE) != NULL;
   if (sync_message && (!s_sync_in_progress || seq != s_sync_seq)) {
     APP_LOG(APP_LOG_LEVEL_WARNING, "Ignoring message for inactive sync");
     return;
+  }
+
+  Tuple *sync_batch_tuple = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_BATCH);
+  if (sync_batch_tuple != NULL) {
+    if (sync_batch_tuple->type != TUPLE_BYTE_ARRAY || sync_batch_tuple->length == 0) {
+      fail_all_requests("Invalid sync data; retry");
+      update_request_timer();
+      return;
+    }
+    const uint8_t *data = sync_batch_tuple->value->data;
+    uint16_t len = sync_batch_tuple->length;
+    uint16_t offset = 0;
+    char name[SERVER_NAME_LENGTH];
+    while (offset < len) {
+      if (len - offset < 6 || s_received_sync_items >= s_expected_sync_items) {
+        fail_all_requests("Invalid sync data; retry");
+        update_request_timer();
+        return;
+      }
+      uint32_t id = (uint32_t)data[offset] |
+                    ((uint32_t)data[offset + 1] << 8) |
+                    ((uint32_t)data[offset + 2] << 16) |
+                    ((uint32_t)data[offset + 3] << 24);
+      uint8_t checked = data[offset + 4];
+      uint8_t name_len = data[offset + 5];
+      offset += 6;
+      if (id == 0 || id > INT32_MAX || checked > 1 ||
+          name_len == 0 || name_len >= SERVER_NAME_LENGTH ||
+          len - offset < name_len ||
+          memchr(data + offset, '\0', name_len) != NULL) {
+        fail_all_requests("Invalid sync data; retry");
+        update_request_timer();
+        return;
+      }
+      memcpy(name, data + offset, name_len);
+      name[name_len] = '\0';
+      offset += name_len;
+      checklist_add_remote_item((int32_t)id, name, checked != 0);
+      s_received_sync_items++;
+    }
   }
 
   Tuple *sync_item_tuple = dict_find(iterator, MESSAGE_KEY_KEY_SYNC_ITEM);

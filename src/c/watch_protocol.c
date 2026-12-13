@@ -1,7 +1,8 @@
 #include "watch_protocol.h"
 #include <message_keys.auto.h>
 AppMessageResult watch_protocol_send(const SyncState *state, uint32_t seq,
-                                    const PendingToggle *toggle) {
+                                     const PendingToggle *toggle,
+                                     bool cache_valid) {
   DictionaryIterator *iterator = NULL;
   AppMessageResult result = app_message_outbox_begin(&iterator);
   if (result != APP_MSG_OK || iterator == NULL) return result == APP_MSG_OK ? APP_MSG_BUSY : result;
@@ -21,6 +22,9 @@ AppMessageResult watch_protocol_send(const SyncState *state, uint32_t seq,
                     state->clear_count * sizeof(int32_t));
   } else {
     dict_write_uint8(iterator, MESSAGE_KEY_KEY_FETCH_REQUEST, 1);
+    if (cache_valid) {
+      dict_write_uint8(iterator, MESSAGE_KEY_KEY_CACHE_VALID, 1);
+    }
   }
   return app_message_outbox_send();
 }

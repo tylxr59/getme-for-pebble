@@ -66,17 +66,57 @@ test('clear sends frozen watch targets even when other items changed', function 
   app.bridge.enqueue({ seq: 1, revision: 1, type: 'delete_items', item_ids: [7, 9] });
   assert.deepEqual(sent.operations[0].item_ids, [7, 9]);
 });
+function decodeBatches(messages) {
+  var items = [];
+  messages.forEach(function (msg) {
+    var batch = msg[keys.KEY_SYNC_BATCH];
+    if (!batch) return;
+    var buf = Buffer.from(batch);
+    var offset = 0;
+    while (offset < buf.length) {
+      var id = buf.readUInt32LE(offset);
+      var checked = buf[offset + 4];
+      var nameLen = buf[offset + 5];
+      offset += 6;
+      var name = buf.slice(offset, offset + nameLen).toString('utf8');
+      offset += nameLen;
+      items.push({ id: id, checked: checked, name: name });
+    }
+  });
+  return items;
+}
 test('snapshot explicitly declares omitted items and respects UTF-8 limits', function () {
   var messages = [];
   var transport = createTransport({ sendAppMessage: function (body, done) { messages.push(body); done(); } }, keys);
-  var items = Array.from({ length: 60 }, function (_, i) { return { id: i + 1, name: '🥑'.repeat(41), checked: 0 }; });
+  var items = Array.from({ length: 60 }, function (_, i) { return { id: i + 1, name: '🥑'.repeat(41), checked: i % 2 }; });
   transport.snapshot(7, { revision: 12, items: items }, function (error) { assert.equal(error, null); });
   assert.equal(messages[0][keys.KEY_SYNC_BEGIN], 52);
   assert.equal(messages[0][keys.KEY_TOTAL_ITEMS], 60);
   assert.equal(messages[0][keys.KEY_REVISION], 12);
   assert.equal(messages[0][keys.KEY_PROTOCOL_VERSION], 2);
-  assert.equal(messages.length, 54);
-  assert.equal(messages[1][keys.KEY_ITEM_NAME], '🥑'.repeat(40));
+  assert.equal(messages[messages.length - 1][keys.KEY_SYNC_DONE], 1);
+  assert.ok(messages.length < 10, 'expected packed batches, got ' + messages.length);
+  var decoded = decodeBatches(messages);
+  assert.equal(decoded.length, 52);
+  assert.equal(decoded[0].id, 1);
+  assert.equal(decoded[0].checked, 0);
+  assert.equal(decoded[0].name, '🥑'.repeat(40));
+  assert.equal(decoded[51].id, 52);
+  assert.equal(decoded[51].checked, 1);
+});
+test('typical 52-item snapshot fits in a single combined AppMessage', function () {
+  var messages = [];
+  var transport = createTransport({ sendAppMessage: function (body, done) { messages.push(body); done(); } }, keys);
+  var items = Array.from({ length: 52 }, function (_, i) { return { id: i + 1, name: 'Grocery item ' + (i + 1), checked: i > 40 ? 1 : 0 }; });
+  transport.snapshot(9, { revision: 4, items: items }, function (error) { assert.equal(error, null); });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0][keys.KEY_SYNC_BEGIN], 52);
+  assert.equal(messages[0][keys.KEY_SYNC_DONE], 1);
+  var decoded = decodeBatches(messages);
+  assert.equal(decoded.length, 52);
+  assert.equal(decoded[0].name, 'Grocery item 1');
+  assert.equal(decoded[51].name, 'Grocery item 52');
+  assert.equal(decoded[51].checked, 1);
 });
 test('Clay settings override legacy URL and normalize directory URL', function () {
   var saved = storage(); saved.setItem('getmeUrl', 'http://old/');

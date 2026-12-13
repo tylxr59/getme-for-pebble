@@ -12,4 +12,4 @@
 
 
 void checklist_window_push(void);
-void checklist_window_refresh(void);
+void checklist_window_refresh(bool list_changed);

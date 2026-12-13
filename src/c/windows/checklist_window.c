@@ -35,19 +35,33 @@ static char s_last_text[MAX_NAME_LENGTH];
 // buffer to hold alert messages
 static char s_error_msg[64];
 static char s_status_msg[64];
-static GRect s_menu_default_frame;
+static bool s_status_visible;
+
+// Cache computed cell heights so scrolling and reloads avoid re-measuring every row.
+static int16_t s_row_heights[MAX_CHECKLIST_ITEMS];
+static bool s_row_heights_large_font;
+
+static void invalidate_row_heights(void) {
+  memset(s_row_heights, 0, sizeof(s_row_heights));
+  s_row_heights_large_font = settings_larger_font();
+}
 
 static void set_status_message(const char *message) {
-  if (s_status_msg_layer == NULL || s_menu_layer == NULL) {
+  if (s_status_msg_layer == NULL) {
     return;
   }
 
-  bool has_message = message != NULL && strlen(message) > 0;
-  layer_set_hidden(text_layer_get_layer(s_status_msg_layer), !has_message);
-  layer_set_frame(menu_layer_get_layer(s_menu_layer), s_menu_default_frame);
+  bool has_message = message != NULL && message[0] != '\0';
+  if (has_message != s_status_visible) {
+    s_status_visible = has_message;
+    layer_set_hidden(text_layer_get_layer(s_status_msg_layer), !has_message);
+  }
 
   if (has_message) {
-    text_layer_set_text(s_status_msg_layer, message);
+    const char *current = text_layer_get_text(s_status_msg_layer);
+    if (current == NULL || strcmp(current, message) != 0) {
+      text_layer_set_text(s_status_msg_layer, message);
+    }
   }
 }
 
@@ -72,6 +86,16 @@ static int16_t get_item_font_center_offset(void) {
   return settings_larger_font() ? 5 : 2;
 }
 
+// Line height and x-height midpoint offset from a line's top origin, used to
+// align strikethroughs cleanly across single-line, wrapped, and marquee text.
+static int16_t get_item_line_height(void) {
+  return settings_larger_font() ? 28 : 24;
+}
+
+static int16_t get_item_strike_offset(void) {
+  return settings_larger_font() ? 21 : 18;
+}
+
 // Scroll only the selected row, and only if wrapping would hide text.
 #define MARQUEE_START_MS 750
 #define MARQUEE_END_MS 1200
@@ -83,6 +107,7 @@ static int s_marquee_row = -1;
 static int16_t s_marquee_offset;
 static int16_t s_marquee_end;
 static int16_t s_marquee_height;
+static bool s_marquee_checked;
 static bool s_visible;
 
 static void stop_marquee(void) {
@@ -91,6 +116,7 @@ static void stop_marquee(void) {
   s_marquee_row = -1;
   s_marquee_offset = 0;
   s_marquee_end = 0;
+  s_marquee_checked = false;
 }
 
 static void marquee_tick(void *context) {
@@ -119,10 +145,11 @@ static void selection_changed(MenuLayer *menu, MenuIndex next, MenuIndex old, vo
 }
 
 static bool draw_marquee(GContext *ctx, const char *text, GFont font, GRect bounds,
-                          int16_t width) {
+                          int16_t width, int16_t *out_y) {
   if (!s_visible) return false;
 
-  if (!s_marquee_end) {
+  if (!s_marquee_checked) {
+    s_marquee_checked = true;
     GSize wrapped = graphics_text_layout_get_content_size(
         text, font, GRect(0, 0, width, 500), GTextOverflowModeWordWrap, GTextAlignmentLeft);
     if (wrapped.h <= bounds.size.h && wrapped.w <= width) return false;
@@ -134,8 +161,10 @@ static bool draw_marquee(GContext *ctx, const char *text, GFont font, GRect boun
     s_marquee_height = line.h;
     s_marquee_timer = app_timer_register(MARQUEE_START_MS, marquee_tick, NULL);
   }
+  if (!s_marquee_end) return false;
 
   int16_t y = (bounds.size.h - s_marquee_height) / 2 - get_item_font_center_offset();
+  if (out_y) *out_y = y;
   graphics_draw_text(ctx, text, font,
                      GRect(CHECKLIST_CELL_MARGIN - s_marquee_offset, y,
                            width + s_marquee_end + 2, bounds.size.h),
@@ -230,6 +259,56 @@ static uint16_t get_num_rows_callback(MenuLayer *menu_layer,
   }
 }
 
+// Draws one vertically centered strikethrough per wrapped line, sized to each
+// line's actual rendered width.
+static void draw_wrapped_strikethrough(GContext *ctx, const char *text, GFont font,
+                                       GRect text_bounds, int16_t line_height,
+                                       int16_t strike_offset, int max_lines) {
+  const char *p = text;
+  char line_buf[SERVER_NAME_LENGTH];
+  for (int line = 0; line < max_lines && *p != '\0'; line++) {
+    while (*p == ' ') p++;
+    if (*p == '\0') break;
+    int16_t y = text_bounds.origin.y + line * line_height + strike_offset;
+    if (y >= text_bounds.origin.y + text_bounds.size.h) break;
+
+    const char *best_end = NULL;
+    int16_t best_w = 0;
+    const char *scan = p;
+    bool more_after = false;
+
+    while (*scan != '\0') {
+      while (*scan != '\0' && *scan != ' ') scan++;
+      size_t len = (size_t)(scan - p);
+      if (len >= sizeof(line_buf)) len = sizeof(line_buf) - 1;
+      memcpy(line_buf, p, len);
+      line_buf[len] = '\0';
+      GSize sz = graphics_text_layout_get_content_size(
+          line_buf, font, GRect(0, 0, 5000, line_height),
+          GTextOverflowModeWordWrap, GTextAlignmentLeft);
+      if (sz.w <= text_bounds.size.w) {
+        best_end = scan;
+        best_w = sz.w;
+        while (*scan == ' ') scan++;
+      } else {
+        more_after = true;
+        break;
+      }
+    }
+
+    if (best_end == NULL) {
+      best_w = text_bounds.size.w;
+      best_end = scan;
+    } else if (line == max_lines - 1 && (more_after || *best_end != '\0')) {
+      best_w = text_bounds.size.w;
+    }
+
+    graphics_draw_line(ctx, GPoint(text_bounds.origin.x, y),
+                       GPoint(text_bounds.origin.x + best_w, y));
+    p = best_end;
+  }
+}
+
 static void draw_checkbox_cell(GContext *ctx, Layer *cell_layer,
                                MenuIndex *cell_index) {
   int id = cell_index->row - 1;
@@ -258,18 +337,17 @@ static void draw_checkbox_cell(GContext *ctx, Layer *cell_layer,
     stop_marquee();
     s_marquee_row = cell_index->row;
   }
-  bool scrolling = focused && draw_marquee(ctx, item->name, font, bounds, width);
-  if (!scrolling && bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT && !settings_larger_font()) {
-    menu_cell_basic_draw(ctx, cell_layer, item->name, NULL, NULL);
-  } else if (!scrolling) {
+  int16_t marquee_y = 0;
+  bool scrolling = focused && draw_marquee(ctx, item->name, font, bounds, width, &marquee_y);
+  GSize single_line_size = GSizeZero;
+  if (!scrolling) {
     if (bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT) {
-      // a single line in a fixed-height cell: center it vertically, and match
-      // the alignment menu_cell_basic_draw would have used
-      GSize text_size = graphics_text_layout_get_content_size(
+      // Center single-line items vertically with consistent left alignment.
+      single_line_size = graphics_text_layout_get_content_size(
           item->name, font, text_bounds, GTextOverflowModeTrailingEllipsis,
           alignment);
       text_bounds.origin.y =
-          (bounds.size.h - text_size.h) / 2 - get_item_font_center_offset();
+          (bounds.size.h - single_line_size.h) / 2 - get_item_font_center_offset();
       alignment = PBL_IF_ROUND_ELSE(GTextAlignmentCenter, alignment);
     }
 
@@ -306,51 +384,40 @@ static void draw_checkbox_cell(GContext *ctx, Layer *cell_layer,
     }
   }
 
-  // Keep the strike within the text area as the name scrolls underneath.
+  // Keep the strike centered on each visible text line (and bounded as marquee scrolls).
   if (item->is_checked) {
     graphics_context_set_stroke_width(ctx, 1);
+    int16_t line_height = get_item_line_height();
+    int16_t strike_offset = get_item_strike_offset();
 
-    GPoint strike_start_point, strike_end_point;
-
-    strike_start_point.y = bounds.size.h / 2;
-    strike_end_point.y = bounds.size.h / 2;
-
-    if (!scrolling && bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT) {
-      GSize text_size = graphics_text_layout_get_content_size(
-          item->name, font, bounds, GTextOverflowModeTrailingEllipsis,
-          PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft));
-
-// draw centered for round, left-aligned for rect
+    if (scrolling) {
+      int16_t y = marquee_y + strike_offset;
+      graphics_draw_line(ctx, GPoint(CHECKLIST_CELL_MARGIN, y),
+                         GPoint(CHECKLIST_CELL_MARGIN + width, y));
+    } else if (bounds.size.h == CHECKLIST_CELL_MIN_HEIGHT) {
+      int16_t strike_w = single_line_size.w < width ? single_line_size.w : width;
+      int16_t y = text_bounds.origin.y + strike_offset;
 #ifdef PBL_ROUND
-      strike_start_point.x = (bounds.size.w / 2) - (text_size.w / 2);
-      strike_end_point.x = (bounds.size.w / 2) + (text_size.w / 2);
+      int16_t x0 = (bounds.size.w - strike_w) / 2;
+      int16_t x1 = x0 + strike_w;
 #else
-      strike_start_point.x = CHECKLIST_CELL_MARGIN;
-      strike_end_point.x = CHECKLIST_CELL_MARGIN + text_size.w;
+      int16_t x0 = CHECKLIST_CELL_MARGIN;
+      int16_t x1 = CHECKLIST_CELL_MARGIN + strike_w;
 #endif
-
+      graphics_draw_line(ctx, GPoint(x0, y), GPoint(x1, y));
     } else {
-      // otherwise, draw a full-width line
-
-#ifdef PBL_ROUND
-      strike_start_point.x = text_bounds.origin.x + CHECKLIST_CELL_MARGIN;
-      strike_end_point.x =
-          text_bounds.origin.x + text_bounds.size.w - CHECKLIST_CELL_MARGIN;
-#else
-      strike_start_point.x = CHECKLIST_CELL_MARGIN;
-      strike_end_point.x = CHECKLIST_CELL_MARGIN + text_bounds.size.w;
-#endif
+      GSize wrapped = graphics_text_layout_get_content_size(
+          item->name, font, text_bounds, GTextOverflowModeTrailingEllipsis, alignment);
+      int num_lines = (wrapped.h + line_height / 2) / line_height;
+      if (num_lines < 1) num_lines = 1;
+      draw_wrapped_strikethrough(ctx, item->name, font, text_bounds,
+                                 line_height, strike_offset, num_lines);
     }
-
-    graphics_draw_line(ctx, strike_start_point, strike_end_point);
   }
 }
 
 static void draw_row_callback(GContext *ctx, Layer *cell_layer,
                               MenuIndex *cell_index, void *context) {
-  layer_set_hidden(text_layer_get_layer(s_empty_msg_layer),
-                   (checklist_get_num_items() != 0));
-
   if (cell_index->row == 0) {
     // draw the add action
     draw_add_button(ctx, cell_layer);
@@ -396,7 +463,17 @@ static int16_t get_cell_height_callback(struct MenuLayer *menu_layer,
     return get_text_cell_height(CLEAR_COMPLETED_TEXT,
                                 screen_width - CHECKLIST_CELL_MARGIN * 2);
   } else {
-    ChecklistItem *item = checklist_get_item_by_id(cell_index->row - 1);
+    int idx = cell_index->row - 1;
+    if (idx < 0 || idx >= MAX_CHECKLIST_ITEMS) {
+      return CHECKLIST_CELL_MIN_HEIGHT;
+    }
+    if (s_row_heights_large_font != settings_larger_font()) {
+      invalidate_row_heights();
+    }
+    if (s_row_heights[idx] > 0) {
+      return s_row_heights[idx];
+    }
+    ChecklistItem *item = checklist_get_item_by_id(idx);
     if (item == NULL) {
       return CHECKLIST_CELL_MIN_HEIGHT;
     }
@@ -404,7 +481,8 @@ static int16_t get_cell_height_callback(struct MenuLayer *menu_layer,
     int width = PBL_IF_ROUND_ELSE(screen_width - CHECKLIST_WINDOW_BOX_SIZE * 4,
                                   screen_width - CHECKLIST_CELL_MARGIN * 2 -
                                       CHECKLIST_WINDOW_BOX_SIZE * 2);
-    return get_text_cell_height(item->name, width);
+    s_row_heights[idx] = get_text_cell_height(item->name, width);
+    return s_row_heights[idx];
   }
 }
 
@@ -521,7 +599,8 @@ static void window_load(Window *window) {
   GRect bounds = GRect(0, STATUS_BAR_LAYER_HEIGHT, windowBounds.size.w,
                        windowBounds.size.h - STATUS_BAR_LAYER_HEIGHT);
 #endif
-  s_menu_default_frame = bounds;
+  invalidate_row_heights();
+  s_status_visible = false;
 
   s_text_att = graphics_text_attributes_create();
 
@@ -592,6 +671,8 @@ static void window_load(Window *window) {
   text_layer_set_text_alignment(s_empty_msg_layer, GTextAlignmentCenter);
   text_layer_set_font(s_empty_msg_layer,
                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD));
+  layer_set_hidden(text_layer_get_layer(s_empty_msg_layer),
+                   checklist_get_num_items() != 0);
   layer_add_child(window_layer, text_layer_get_layer(s_empty_msg_layer));
 
 }
@@ -649,7 +730,7 @@ void checklist_window_push(void) {
   window_stack_push(s_main_window, true);
 }
 
-void checklist_window_refresh(void) {
+void checklist_window_refresh(bool list_changed) {
   if (messaging_get_status(s_status_msg, sizeof(s_status_msg))) {
     set_status_message(s_status_msg);
   } else {
@@ -660,8 +741,13 @@ void checklist_window_refresh(void) {
     dialog_settings_window_push(s_error_msg);
   }
 
-  if (s_menu_layer != NULL) {
+  if (list_changed && s_menu_layer != NULL) {
+    invalidate_row_heights();
     stop_marquee();
+    if (s_empty_msg_layer != NULL) {
+      layer_set_hidden(text_layer_get_layer(s_empty_msg_layer),
+                       checklist_get_num_items() != 0);
+    }
     menu_layer_reload_data(s_menu_layer);
     uint16_t num_rows = get_num_rows_callback(s_menu_layer, 0, NULL);
     MenuIndex index = menu_layer_get_selected_index(s_menu_layer);

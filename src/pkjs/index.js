@@ -17,6 +17,7 @@ Pebble.addEventListener('ready', function () {
   var previous = localStorage.getItem('last-server');
   localStorage.setItem('last-server', url);
   watch.notify(previous !== null && previous !== url ? keys.KEY_CONFIG_CHANGED : keys.KEY_PHONE_READY, 3, watchSettings());
+  sync.prefetch();
 });
 Pebble.addEventListener('showConfiguration', function () {
   Pebble.openURL(clay.generateUrl());
@@ -26,6 +27,7 @@ Pebble.addEventListener('webviewclosed', function (event) {
   var previous = settings.url();
   try { clay.getSettings(event.response, false); }
   catch (e) { return; }
+  sync.clearPrefetch();
   localStorage.setItem('last-server', settings.url());
   watch.notify(previous !== settings.url() ? keys.KEY_CONFIG_CHANGED : keys.KEY_PHONE_READY, 2, watchSettings());
 });
@@ -42,12 +44,15 @@ Pebble.addEventListener('appmessage', function (event) {
   }
   if (value('KEY_PROTOCOL_VERSION') !== 2) return reject('Update the watch app');
   var ack = value('KEY_ACK_SEQ');
+  var cacheValid = value('KEY_CACHE_VALID');
   var actions = ['KEY_ADD_REQUEST', 'KEY_TOGGLE_REQUEST', 'KEY_CLEAR_CHECKED_REQUEST', 'KEY_FETCH_REQUEST'];
   if (!valid.uint(request.revision, 0xffffffff) ||
       (ack !== undefined && !valid.uint(ack, seq - 1)) ||
+      (cacheValid !== undefined && !valid.uint(cacheValid, 1)) ||
       actions.filter(function (key) { return value(key) !== undefined; }).length !== 1) {
     return reject('Invalid watch request');
   }
+  if (cacheValid === 1) request.cacheValid = true;
   if (value('KEY_ADD_REQUEST') !== undefined) {
     request.type = 'add';
     var name = value('KEY_ADD_REQUEST');

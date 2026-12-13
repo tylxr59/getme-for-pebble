@@ -45,6 +45,10 @@ extern void checklist_add_remote_item(int32_t server_id, const char *name,
                                       bool is_checked);
 extern void checklist_commit_replace(bool keep_order);
 extern void checklist_cancel_replace(void);
+extern void checklist_set_sync_meta(uint32_t revision, int total_items);
+extern void checklist_clear_cache_meta(void);
+extern bool checklist_has_valid_cache_for_revision(uint32_t revision,
+                                                   int *out_total_items);
 
 extern int32_t checklist_get_server_id(int id);
 

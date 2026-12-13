@@ -32,12 +32,18 @@ module.exports = function (XHR, getToken) {
     try {
       req.open(read ? 'GET' : 'POST', baseUrl + (read ? 'api/list' : 'api/list/operations'), true);
       if (token) req.setRequestHeader('Authorization', 'Bearer ' + token);
+      if (read && body.ifRevision !== undefined && body.ifRevision > 0) {
+        req.setRequestHeader('If-None-Match', '"rev-' + body.ifRevision + '"');
+      }
       if (!read) req.setRequestHeader('Content-Type', 'application/json');
     } catch (e) {
       return finish(failure('Check GetMe URL and token', true));
     }
 
     req.onload = function () {
+      if (read && req.status === 304 && body.ifRevision !== undefined && body.ifRevision > 0) {
+        return finish(null, { unchanged: true, revision: body.ifRevision });
+      }
       var data;
       try { data = JSON.parse(req.responseText); } catch (e) {}
       var apiError = data && data.error && typeof data.error === 'object' ? data.error : null;

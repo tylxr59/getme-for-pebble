@@ -8,6 +8,9 @@
 #define PERSIST_KEY_CHECKLIST_DATA_VERSION 50
 #define PERSIST_KEY_CHECKLIST_LENGTH       100
 #define PERSIST_KEY_CHECKLIST_NUM_CHECKED  101
+#define PERSIST_KEY_CHECKLIST_REVISION     102
+#define PERSIST_KEY_CHECKLIST_TOTAL        103
+#define PERSIST_KEY_CHECKLIST_TRUNCATED    104
 #define PERSIST_KEY_CHECKLIST_BLOCK_FIRST  300
 
 static ChecklistItem s_checklist_items[MAX_CHECKLIST_ITEMS];
@@ -19,6 +22,11 @@ static int s_replace_length;
 static int s_replace_num_checked;
 static bool s_replace_in_progress;
 
+// Sync metadata so unchanged refreshes can skip re-sending the whole list.
+static uint32_t s_cached_revision;
+static int s_cached_total_items;
+static bool s_memory_complete;
+
 // Store the same 89-byte preview as v4 to leave space for the durable
 // journal. Synced rows hold the full 160 bytes in memory.
 typedef struct {
@@ -29,6 +37,27 @@ typedef struct {
 } CachedItem;
 
 #define ITEMS_PER_BLOCK (PERSIST_DATA_MAX_LENGTH / sizeof(CachedItem))
+#define MAX_STORAGE_BLOCKS ((MAX_CHECKLIST_ITEMS + ITEMS_PER_BLOCK - 1) / ITEMS_PER_BLOCK)
+
+// Tracks what is already persisted in flash to avoid rewriting unchanged blocks.
+static bool s_saved_meta_valid;
+static int s_saved_version;
+static int s_saved_length;
+static int s_saved_num_checked;
+static uint32_t s_saved_revision;
+static int s_saved_total_items;
+static int s_saved_truncated;
+static int s_saved_num_blocks;
+static uint32_t s_saved_block_hash[MAX_STORAGE_BLOCKS];
+
+static uint32_t hash_bytes(const void *data, size_t size) {
+  const uint8_t *bytes = data;
+  uint32_t hash = 2166136261u;
+  for (size_t i = 0; i < size; i++) {
+    hash = (hash ^ bytes[i]) * 16777619u;
+  }
+  return hash;
+}
 
 static void read_data_from_storage(void);
 static void save_data_to_storage(void);
@@ -49,6 +78,11 @@ static void reset_checklist(void) {
   memset(s_checklist_items, 0, sizeof(s_checklist_items));
   s_checklist_length = 0;
   s_checklist_num_checked = 0;
+  s_cached_revision = 0;
+  s_cached_total_items = 0;
+  s_memory_complete = false;
+  s_saved_meta_valid = false;
+  s_saved_num_blocks = 0;
 }
 
 static void recount_checked_items(void) {
@@ -155,6 +189,12 @@ static bool migrate_v3_to_v4(void) {
 }
 
 static void read_data_from_storage(void) {
+  s_saved_meta_valid = false;
+  s_saved_num_blocks = 0;
+  s_cached_revision = 0;
+  s_cached_total_items = 0;
+  s_memory_complete = false;
+
   int saved_version = persist_read_int(PERSIST_KEY_CHECKLIST_DATA_VERSION);
 
   if (saved_version == 2) {
@@ -177,13 +217,15 @@ static void read_data_from_storage(void) {
     return;
   }
 
+  int num_blocks = blocks_for_length(s_checklist_length, ITEMS_PER_BLOCK);
   CachedItem items[ITEMS_PER_BLOCK];
-  for (int block = 0; block < blocks_for_length(s_checklist_length, ITEMS_PER_BLOCK); block++) {
+  for (int block = 0; block < num_blocks; block++) {
     if (persist_read_data(PERSIST_KEY_CHECKLIST_BLOCK_FIRST + block,
                           items, sizeof(items)) != sizeof(items)) {
       reset_checklist();
       return;
     }
+    s_saved_block_hash[block] = hash_bytes(items, sizeof(items));
     for (int j = 0; j < (int)ITEMS_PER_BLOCK; j++) {
       int i = block * ITEMS_PER_BLOCK + j;
       if (i >= s_checklist_length) break;
@@ -198,30 +240,103 @@ static void read_data_from_storage(void) {
   }
 
   recount_checked_items();
+
+  uint32_t saved_rev = (uint32_t)persist_read_int(PERSIST_KEY_CHECKLIST_REVISION);
+  int saved_total = persist_read_int(PERSIST_KEY_CHECKLIST_TOTAL);
+  int saved_truncated = persist_read_int(PERSIST_KEY_CHECKLIST_TRUNCATED);
+  if (saved_rev > 0 && saved_total >= s_checklist_length) {
+    s_cached_revision = saved_rev;
+    s_cached_total_items = saved_total;
+    s_memory_complete = (saved_truncated == 0);
+  }
+
+  s_saved_version = CURRENT_CHECKLIST_DATA_VERSION;
+  s_saved_length = s_checklist_length;
+  s_saved_num_checked = persist_read_int(PERSIST_KEY_CHECKLIST_NUM_CHECKED);
+  s_saved_revision = saved_rev;
+  s_saved_total_items = saved_total;
+  s_saved_truncated = saved_truncated;
+  s_saved_num_blocks = num_blocks;
+  s_saved_meta_valid = true;
 }
 
 static void save_data_to_storage(void) {
-  // save version info
-  persist_write_int(PERSIST_KEY_CHECKLIST_DATA_VERSION, CURRENT_CHECKLIST_DATA_VERSION);
+  if (!s_saved_meta_valid || s_saved_version != CURRENT_CHECKLIST_DATA_VERSION) {
+    persist_write_int(PERSIST_KEY_CHECKLIST_DATA_VERSION, CURRENT_CHECKLIST_DATA_VERSION);
+    s_saved_version = CURRENT_CHECKLIST_DATA_VERSION;
+  }
+  if (!s_saved_meta_valid || s_saved_length != s_checklist_length) {
+    persist_write_int(PERSIST_KEY_CHECKLIST_LENGTH, s_checklist_length);
+    s_saved_length = s_checklist_length;
+  }
+  if (!s_saved_meta_valid || s_saved_num_checked != s_checklist_num_checked) {
+    persist_write_int(PERSIST_KEY_CHECKLIST_NUM_CHECKED, s_checklist_num_checked);
+    s_saved_num_checked = s_checklist_num_checked;
+  }
 
-  // save checklist information
-  persist_write_int(PERSIST_KEY_CHECKLIST_LENGTH, s_checklist_length);
-  persist_write_int(PERSIST_KEY_CHECKLIST_NUM_CHECKED , s_checklist_num_checked);
-
-  for (int block = 0; block < blocks_for_length(s_checklist_length, ITEMS_PER_BLOCK); block++) {
+  int num_blocks = blocks_for_length(s_checklist_length, ITEMS_PER_BLOCK);
+  int any_truncated = 0;
+  for (int block = 0; block < num_blocks; block++) {
     CachedItem items[ITEMS_PER_BLOCK] = {0};
     for (int j = 0; j < (int)ITEMS_PER_BLOCK; j++) {
       int i = block * ITEMS_PER_BLOCK + j;
       if (i >= s_checklist_length) break;
       ChecklistItem *item = &s_checklist_items[i];
       items[j].server_id = item->server_id;
+      if (strlen(item->name) >= MAX_NAME_LENGTH) {
+        any_truncated = 1;
+      }
       strncpy(items[j].name, item->name, MAX_NAME_LENGTH - 1);
       utf8_trim_partial(items[j].name);
       items[j].is_checked = item->is_checked;
       items[j].sublist_id = item->sublist_id;
     }
-    persist_write_data(PERSIST_KEY_CHECKLIST_BLOCK_FIRST + block, items, sizeof(items));
+    uint32_t hash = hash_bytes(items, sizeof(items));
+    if (!s_saved_meta_valid || block >= s_saved_num_blocks || s_saved_block_hash[block] != hash) {
+      persist_write_data(PERSIST_KEY_CHECKLIST_BLOCK_FIRST + block, items, sizeof(items));
+      s_saved_block_hash[block] = hash;
+    }
   }
+  s_saved_num_blocks = num_blocks;
+
+  uint32_t meta_rev = s_memory_complete ? s_cached_revision : 0;
+  int meta_total = s_memory_complete ? s_cached_total_items : 0;
+  if (!s_saved_meta_valid || s_saved_revision != meta_rev) {
+    persist_write_int(PERSIST_KEY_CHECKLIST_REVISION, (int)meta_rev);
+    s_saved_revision = meta_rev;
+  }
+  if (!s_saved_meta_valid || s_saved_total_items != meta_total) {
+    persist_write_int(PERSIST_KEY_CHECKLIST_TOTAL, meta_total);
+    s_saved_total_items = meta_total;
+  }
+  if (!s_saved_meta_valid || s_saved_truncated != any_truncated) {
+    persist_write_int(PERSIST_KEY_CHECKLIST_TRUNCATED, any_truncated);
+    s_saved_truncated = any_truncated;
+  }
+  s_saved_meta_valid = true;
+}
+
+void checklist_set_sync_meta(uint32_t revision, int total_items) {
+  s_cached_revision = revision;
+  s_cached_total_items = total_items;
+  s_memory_complete = (revision > 0);
+}
+
+void checklist_clear_cache_meta(void) {
+  s_cached_revision = 0;
+  s_cached_total_items = 0;
+  s_memory_complete = false;
+}
+
+bool checklist_has_valid_cache_for_revision(uint32_t revision,
+                                            int *out_total_items) {
+  if (!s_memory_complete || revision == 0 || s_cached_revision != revision) {
+    return false;
+  }
+  if (out_total_items != NULL) {
+    *out_total_items = s_cached_total_items;
+  }
+  return true;
 }
 
 int checklist_get_num_items(void) {
@@ -322,6 +437,7 @@ bool checklist_set_checked_by_server_id(int32_t server_id, bool is_checked) {
   for (int i = 0; i < s_checklist_length; i++) {
     if (s_checklist_items[i].server_id == server_id) {
       s_checklist_items[i].is_checked = is_checked;
+      s_memory_complete = false;
       recount_checked_items();
       return true;
     }
@@ -347,6 +463,7 @@ bool checklist_toggle_by_server_id(int32_t server_id, bool is_checked) {
               sizeof(ChecklistItem) * i);
       s_checklist_items[0] = item;
     }
+    s_memory_complete = false;
     recount_checked_items();
     return true;
   }

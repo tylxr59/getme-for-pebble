@@ -232,7 +232,9 @@ test('valid visible target IDs and a matching result confirm the save', function
   });
   app.listeners.appmessage({ payload: { KEY_REQUEST_SEQ: 1, KEY_PROTOCOL_VERSION: 2,
     KEY_REVISION: 0, KEY_CLEAR_CHECKED_REQUEST: 1, KEY_TARGET_IDS: [7, 0, 0, 0, 1, 2, 0, 0] } });
-  assert.equal(app.messages[1][keys.KEY_SYNC_DONE], 1);
+  assert.equal(app.messages.length, 1);
+  assert.equal(app.messages[0][keys.KEY_SYNC_BEGIN], 0);
+  assert.equal(app.messages[0][keys.KEY_SYNC_DONE], 1);
 });
 
 test('unsafe settings do not reach XMLHttpRequest', function () {
@@ -257,6 +259,63 @@ test('legacy controls and partial characters are safe for the watch display', fu
     xhr.onload();
   });
   fetchList(app, 1);
-  assert.equal(app.messages[1][keys.KEY_ITEM_NAME], 'a b c\ufffd');
-  assert.equal(app.messages[2][keys.KEY_ITEM_NAME], 'x'.repeat(159));
+  assert.equal(app.messages.length, 1);
+  var buf = Buffer.from(app.messages[0][keys.KEY_SYNC_BATCH]);
+  var items = [];
+  for (var offset = 0; offset < buf.length; ) {
+    var id = buf.readUInt32LE(offset);
+    var checked = buf[offset + 4];
+    var len = buf[offset + 5];
+    offset += 6;
+    items.push({ id: id, checked: checked, name: buf.slice(offset, offset + len).toString('utf8') });
+    offset += len;
+  }
+  assert.deepEqual(items, [
+    { id: 3, checked: 1, name: 'a b c\ufffd' },
+    { id: 4, checked: 0, name: 'x'.repeat(159) }
+  ]);
+});
+
+test('unchanged cached revision uses conditional GET and sends a single unchanged reply', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr, request) {
+    if (request.headers['If-None-Match'] === '"rev-7"') {
+      xhr.status = 304;
+      xhr.responseText = '';
+      xhr.onload();
+      return;
+    }
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify({ revision: 7, items: [{ id: 1, name: 'Milk', checked: false }] });
+    xhr.onload();
+  });
+  app.listeners.appmessage({ payload: { KEY_FETCH_REQUEST: 1, KEY_REQUEST_SEQ: 1,
+    KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 7, KEY_ACK_SEQ: 0, KEY_CACHE_VALID: 1 } });
+  assert.equal(app.requests[0].headers['If-None-Match'], '"rev-7"');
+  assert.equal(app.messages.length, 1);
+  assert.equal(app.messages[0][keys.KEY_SYNC_UNCHANGED], 1);
+  assert.equal(app.messages[0][keys.KEY_REVISION], 7);
+
+  // Without KEY_CACHE_VALID, a full snapshot is always sent even if revision matches.
+  app.listeners.appmessage({ payload: { KEY_FETCH_REQUEST: 1, KEY_REQUEST_SEQ: 2,
+    KEY_PROTOCOL_VERSION: 2, KEY_REVISION: 7, KEY_ACK_SEQ: 1 } });
+  assert.equal(app.requests[1].headers['If-None-Match'], undefined);
+  assert.equal(app.messages[1][keys.KEY_SYNC_BEGIN], 1);
+  assert.equal(app.messages[1][keys.KEY_SYNC_DONE], 1);
+});
+
+test('ready prefetches once for initial fetch and never reuses for later refreshes or writes', function () {
+  var app = bridge({ getmeUrl: url }, function (xhr) {
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify({ revision: 5, items: [{ id: 1, name: 'Milk', checked: false }] });
+    xhr.onload();
+  });
+  app.listeners.ready();
+  assert.equal(app.requests.length, 1);
+  // First read reuses the startup prefetch without issuing a second HTTP call.
+  fetchList(app, 1);
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.messages[1][keys.KEY_SYNC_DONE], 1);
+  // Second read always hits the server fresh.
+  fetchList(app, 2);
+  assert.equal(app.requests.length, 2);
 });

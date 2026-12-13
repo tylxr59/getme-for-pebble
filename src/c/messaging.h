@@ -1,10 +1,10 @@
 #pragma once
 #include <pebble.h>
 
-#define INBOX_SIZE 256
+#define INBOX_SIZE 2048
 #define OUTBOX_SIZE 512
 
-void messaging_init(void (*message_processed_callback)(void));
+void messaging_init(void (*message_processed_callback)(bool list_changed));
 void messaging_deinit(void);
 void inbox_received_callback(DictionaryIterator *iterator, void *context);
 void inbox_dropped_callback(AppMessageResult reason, void *context);

@@ -27,4 +27,6 @@ npm run --silent release:notes -- <version>
 
 1. Update `version` in `package.json` and add the matching section to `CHANGELOG.md`.
 2. Push a matching `v<version>` tag. CI verifies the version, runs tests, builds the `.pbw`, and publishes a GitHub Release using the matching `CHANGELOG.md` entry plus generated notes.
-3. To rebuild a PBW for an existing tag, run **Actions → Release PBW → Run workflow** with that tag. Never reuse tags for new code.
+3. **Publish every new GitHub release to the Pebble Appstore by default** unless the user requests GitHub only. Download the tagged GitHub PBW, check its version and UUID, and confirm the signed-in developer owns the [existing listing](pebble-appstore.md). Use `pebble publish --pbw` with that exact file, `--is-published`, and `--release-notes` from the matching changelog entry. Preserve existing screenshots.
+4. Verify the version in the dashboard and on the public download page. [Pebble caches listings for up to ten minutes](https://developer.repebble.com/guides/appstore-publishing/publishing-an-app/). If the dashboard already shows the release, recheck the public listing without uploading again. Report both release links and any remaining delay.
+5. To rebuild a PBW for an existing tag, run **Actions → Release PBW → Run workflow** with that tag. Never reuse tags for new code.

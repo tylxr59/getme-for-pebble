@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.3.0
+
+- Made loading, adding, checking off, and clearing items much faster by packing synced items into batched Bluetooth messages instead of sending one message per item.
+- Started fetching your list as soon as the phone bridge wakes up so the server request overlaps with the initial watch handshake, and skipped re-transferring items when the list revision has not changed (including conditional 304 responses with getme 3.2+).
+- Reduced watch flash writes and cached row heights for faster startup, smoother scrolling, and less storage wear.
+- Fixed checked item strikethroughs so every wrapped line and scrolling marquee row is centered cleanly across the text width.
+
 ## 3.2.0
 
 - Added slow scrolling for names that do not fit their row. Leave an item highlighted for 0.75 seconds to start scrolling.
